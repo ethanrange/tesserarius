@@ -1,0 +1,248 @@
+package test
+
+import (
+	"bytes"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"log/slog"
+	"math/rand/v2"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ethanrange/tesserarius/internal/core"
+)
+
+var seed = flag.Uint64("seed", 0, "seed for the generated tests; 0 picks one at random")
+
+func newRand(t *testing.T) *rand.Rand {
+	s := *seed
+	if s == 0 {
+		s = rand.Uint64()
+	}
+	t.Logf("replay with: go test ./test -run '^%s$' -args -seed=%d", t.Name(), s)
+	return rand.New(rand.NewPCG(s, s))
+}
+
+// step is one step of a generated run: the command, the event that answered it, and the result.
+type step struct {
+	cmd core.Command
+	ev  core.Event
+	at  time.Time
+	out core.Transition
+}
+
+var pool = []string{"refresh-a", "refresh-b", "refresh-c"} // so tokens recur, rejected ones too
+
+// generate makes a run by answering each command with an event it can produce. Each run draws its
+// own bias, so runs cover very different regimes: a provider that mostly fails, a full disk, and
+// so on. Every token is a new value, even when its text recurs.
+func generate(r *rand.Rand) []step {
+	p := r.Float64
+	signIn, readFails, grants, rejects, rotates, saveFails, stops := 0.5*p(), 0.3*p(), p(), p(), p(), p(), 0.1*p()
+	chance := func(q float64) bool { return r.Float64() < q }
+	upTo := func(d time.Duration) time.Duration { return time.Duration(r.Int64N(int64(d) + 1)) }
+	minted := 0
+	mint := func(prefix string) string { minted++; return fmt.Sprintf("%s-%d", prefix, minted) }
+	someRefresh := func() string {
+		if chance(0.5) {
+			return pool[r.IntN(len(pool))]
+		}
+		return mint("refresh")
+	}
+	file, now := pool[0], time.Unix(0, 0)
+	s, cmd := core.Start()
+	var run []step
+	for len(run) < 300 {
+		var e core.Event
+		took := upTo(time.Millisecond)
+		switch c := cmd.(type) {
+		case core.ReadRefreshToken:
+			if chance(signIn) {
+				file = someRefresh()
+			}
+			e = core.TokenRead{Token: core.NewRefreshToken(file)}
+			if chance(readFails) {
+				e = core.TokenUnreadable{Reason: "no such file"}
+			}
+		case core.PostRefresh:
+			took = upTo(8 * time.Second)
+			switch {
+			case chance(grants):
+				lifetimes := []time.Duration{1 + upTo(10*time.Second), core.DefaultLifetime, time.Hour, 1 + upTo(24*time.Hour)}
+				g := core.Granted{Access: core.NewAccessToken(mint("access")), Lifetime: lifetimes[r.IntN(4)]}
+				if chance(rotates) {
+					g.Refresh = core.Some(core.NewRefreshToken(someRefresh()))
+				}
+				e = g
+			case chance(rejects):
+				e = core.Rejected{Code: "invalid_grant"}
+			default:
+				e = core.RefreshFailed{Reason: "HTTP 503"}
+			}
+		case core.SaveTokens:
+			e = core.SaveFailed{Reason: "disk full"}
+			if !chance(saveFails) {
+				e = core.Saved{}
+				if t, ok := c.Refresh.Get(); ok {
+					file = t.Reveal()
+				}
+			}
+		case core.Wait:
+			e, took = core.WaitEnded{}, c.Duration
+			if chance(stops) {
+				e, took = core.StopRequested{}, upTo(c.Duration)
+			}
+		case core.Stop:
+			return run
+		}
+		now = now.Add(took)
+		t := core.Step(s, e, now)
+		run = append(run, step{cmd, e, now, t})
+		s, cmd = t.Next, t.Do
+	}
+	return run
+}
+
+// describe shows a command with its tokens, for comparing commands.
+func describe(c core.Command) string {
+	switch c := c.(type) {
+	case core.PostRefresh:
+		return "refresh with " + c.Token.Reveal()
+	case core.SaveTokens:
+		refresh := "no refresh token"
+		if t, ok := c.Refresh.Get(); ok {
+			refresh = t.Reveal()
+		}
+		return "save " + refresh + " and " + c.Access.Reveal()
+	}
+	return fmt.Sprintf("%#v", c) // holds no tokens
+}
+
+// check works out, from a run's history alone, the command the guarantees require after each
+// event, and returns the first step where the core's differs. It reports the cases it sees.
+func check(run []step, reached func(string)) error {
+	var unsaved core.Option[core.Granted]
+	var grantedAt time.Time
+	dead := ""          // the token last rejected since the last save
+	failures := 0       // since the last save
+	saveFailed := false // since the last grant
+	for i, st := range run {
+		var want core.Command
+		switch e := st.ev.(type) {
+		case core.TokenRead: // never present a rejected token again
+			want = core.PostRefresh{Token: e.Token}
+			if e.Token.Reveal() == dead {
+				want = core.Wait{Duration: core.Recheck}
+				reached("skipped the rejected token")
+			} else if dead != "" {
+				reached("presented a new token after a rejection")
+			}
+		case core.TokenUnreadable:
+			want = core.Wait{Duration: core.Recheck}
+			reached("token file unreadable")
+		case core.Rejected:
+			want, dead = core.Wait{Duration: core.Recheck}, st.cmd.(core.PostRefresh).Token.Reveal()
+		case core.Granted: // save at once, the refresh token together with the access token
+			want = core.SaveTokens{Refresh: e.Refresh, Access: e.Access}
+			unsaved, grantedAt, saveFailed = core.Some(e), st.at, false
+			if _, ok := e.Refresh.Get(); ok {
+				reached("granted a new refresh token")
+			} else {
+				reached("granted without a new refresh token")
+			}
+		case core.RefreshFailed, core.SaveFailed: // back off from RetryMin, doubling, to RetryMax
+			want = core.Wait{Duration: min(core.RetryMin<<min(failures, 10), core.RetryMax)}
+			failures++
+			_, saveFailed = e.(core.SaveFailed)
+			if want == core.Command(core.Wait{Duration: core.RetryMax}) {
+				reached("backed off to RetryMax")
+			}
+		case core.Saved: // refresh at 80% of the lifetime, counted from the grant
+			g, _ := unsaved.Get()
+			want = core.Wait{Duration: max(grantedAt.Add(g.Lifetime*4/5).Sub(st.at), 0)}
+			if saveFailed {
+				reached("saved after a failed save")
+			}
+			if want == core.Command(core.Wait{}) {
+				reached("refresh due at once after a save")
+			}
+			unsaved, dead, failures = core.None[core.Granted](), "", 0
+		case core.WaitEnded: // never refresh while tokens are unsaved: save them again
+			want = core.ReadRefreshToken{}
+			if g, ok := unsaved.Get(); ok {
+				want = core.SaveTokens{Refresh: g.Refresh, Access: g.Access}
+			}
+		case core.StopRequested: // stop, saying so if new tokens are lost
+			want = core.Stop{}
+			_, lost := unsaved.Get()
+			warned := len(st.out.Log) == 1 && strings.Contains(st.out.Log[0].Msg, "couldn't be saved")
+			if lost != warned {
+				return fmt.Errorf("step %d stops with tokens unsaved %v, logging %v", i, lost, st.out.Log)
+			}
+			if lost {
+				reached("stopped with tokens unsaved")
+			} else {
+				reached("stopped with nothing unsaved")
+			}
+		}
+		if got := describe(st.out.Do); got != describe(want) {
+			return fmt.Errorf("step %d: after %T the core does %s, want %s", i, st.ev, got, describe(want))
+		}
+	}
+	return nil
+}
+
+func TestStep(t *testing.T) {
+	r := newRand(t)
+	const runs = 2000
+	counts := map[string]int{}
+	for i := range runs {
+		reached := map[string]bool{}
+		if err := check(generate(r), func(c string) { reached[c] = true }); err != nil {
+			t.Fatalf("run %d: %v", i, err)
+		}
+		for c := range reached {
+			counts[c]++
+		}
+	}
+	// Runs are independent, and each case is reached by over a fifth of them: a mean over 400. So
+	// by a Chernoff bound a case falls under a tenth by chance with probability below
+	// exp(-400*0.5²/2) ≈ 2e-22.
+	for _, c := range []string{"skipped the rejected token", "presented a new token after a rejection",
+		"token file unreadable", "granted a new refresh token", "granted without a new refresh token",
+		"backed off to RetryMax", "saved after a failed save", "refresh due at once after a save",
+		"stopped with tokens unsaved", "stopped with nothing unsaved"} {
+		t.Logf("%-42s %4.1f%%", c, 100*float64(counts[c])/runs)
+		if counts[c] < runs/10 {
+			t.Errorf("only %d of %d runs reached %q", counts[c], runs, c)
+		}
+	}
+}
+
+// A secret prints as a placeholder however it is printed or logged, alone or inside a value.
+func TestSecretsAreRedacted(t *testing.T) {
+	r := newRand(t)
+	for range 100 {
+		text := randomText(r, "")
+		rt, at := core.NewRefreshToken(text), core.NewAccessToken(text)
+		s, _ := core.Start()
+		refreshing := core.Step(s, core.TokenRead{Token: rt}, time.Unix(0, 0))
+		saving := core.Step(refreshing.Next, core.Granted{Access: at, Refresh: core.Some(rt), Lifetime: time.Hour}, time.Unix(0, 0))
+		var out bytes.Buffer
+		text1, json1 := slog.New(slog.NewTextHandler(&out, nil)), slog.New(slog.NewJSONHandler(&out, nil))
+		for _, v := range []any{rt, at, core.NewClientSecret(text), &rt, core.Some(rt), refreshing, saving} {
+			for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q", "%x", "%d"} {
+				fmt.Fprintf(&out, verb, v)
+			}
+			text1.Info("m", "v", v)
+			json1.Info("m", "v", v)
+			b, _ := json.Marshal(v)
+			out.Write(b)
+		}
+		if strings.Contains(out.String(), text) || strings.Contains(out.String(), fmt.Sprintf("%x", text)) {
+			t.Fatalf("a secret was printed:\n%s", out.String())
+		}
+	}
+}

@@ -92,13 +92,14 @@ Share the access token's directory, not the file itself. tesserarius replaces th
 docker build -t tesserarius .
 ```
 
-or, with Go installed, `go build`. Run the tests with `go test -race ./...`, and fuzz the token response parser with `go test -fuzz=FuzzParseReply`.
+or, with Go installed, `go build ./cmd/tesserarius`. Run the tests with `go test -race ./...`, and fuzz the token response parser with `go test ./test -fuzz=FuzzParseReply`.
 
 ## How the code is laid out
 
-All the decisions are in `core.go`, a pure state machine: `step` takes the current state, an event (the token was read, the provider granted or rejected a refresh, a save failed, a wait ended) and the time, and returns the next state, the lines to log and a command (read the token file, post a refresh, save these tokens, wait this long, stop). `shell.go` is the only code with effects: it runs each command and feeds the result back as the next event. `reply.go` turns the token endpoint's response into an event, `config.go` parses the environment, and `secret.go` holds the token types, which print as `[redacted]` however they are printed or logged.
-
-The core's tests generate thousands of runs with random events and check properties over each one, for instance that a rejected token is not presented again and that nothing refreshes while tokens are unsaved. They also compare the core with a reference model of the loop it replaced. The generated tests log their seed; replay one with `go test -run TestStepProperties -args -seed=N`.
+- `internal/core` makes every decision, as a pure state machine. `Step` takes the state, an event (the token was read, the provider granted or rejected a refresh, a save failed, a wait ended) and the time, and returns the next state, the lines to log and a command: read the token file, post a refresh, save these tokens, wait, or stop. It also parses the token endpoint's response, and holds the token types, which print as `[redacted]` however they are printed or logged.
+- `internal/shell` is the only code with effects. It parses the configuration, runs each command and feeds the result back to the core as the next event.
+- `cmd/tesserarius` wires them together.
+- `test` holds the tests. Those for the core generate thousands of random runs and check the behaviour described above over each one. They log their seed; replay one with `go test ./test -run TestStep -args -seed=N`.
 
 ## Licence
 
