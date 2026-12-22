@@ -65,7 +65,9 @@ func randomExpiresIn(r *rand.Rand) (jsonField, time.Duration) {
 	case 6:
 		return jsonField{fragment: pick(r, `"expires_in":1e300`, `"expires_in":1e-12`, `"expires_in":9223372037`)}, defaultLifetime
 	case 7:
-		return jsonField{fragment: pick(r, `"expires_in":"soon"`, `"expires_in":true`, `"expires_in":[]`), badType: true}, 0
+		// Not a number: the tokens must still be saved, or an already-rotated refresh token is lost.
+		return jsonField{fragment: pick(r, `"expires_in":"soon"`, `"expires_in":true`, `"expires_in":[]`,
+			`"expires_in":{}`, `"expires_in":null`, `"expires_in":""`)}, defaultLifetime
 	default:
 		return jsonField{fragment: `"expires_in":3600`}, time.Hour
 	}
@@ -198,6 +200,7 @@ func FuzzParseReply(f *testing.F) {
 		{200, `{"access_token":"at1","refresh_token":"rt2","expires_in":600}`},
 		{200, `{"access_token":"at1","expires_in":"3600"}`},
 		{200, `{"access_token":"at1","expires_in":1e400}`},
+		{200, `{"access_token":"at1","refresh_token":"rt2","expires_in":"soon"}`},
 		{200, `{"refresh_token":"rt2"}`},
 		{200, `not json`},
 		{400, `{"error":"invalid_grant","error_description":"used"}`},

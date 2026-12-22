@@ -12,11 +12,11 @@ import (
 
 // wireReply is the part of an RFC 6749 token response that tesserarius reads.
 type wireReply struct {
-	AccessToken      string      `json:"access_token"`
-	RefreshToken     string      `json:"refresh_token"`
-	ExpiresIn        json.Number `json:"expires_in"` // some providers send a string, such as "3600"
-	Error            string      `json:"error"`
-	ErrorDescription string      `json:"error_description"`
+	AccessToken      string          `json:"access_token"`
+	RefreshToken     string          `json:"refresh_token"`
+	ExpiresIn        json.RawMessage `json:"expires_in"` // decoded by parseLifetime, so a bad one can't fail the reply
+	Error            string          `json:"error"`
+	ErrorDescription string          `json:"error_description"`
 }
 
 // parseReply turns the token endpoint's HTTP status and body into what happened.
@@ -56,10 +56,16 @@ func optionalRefreshToken(text string) option[refreshToken] {
 // maxLifetimeSeconds is the most seconds a time.Duration can hold.
 const maxLifetimeSeconds = float64(math.MaxInt64 / int64(time.Second))
 
-// parseLifetime reads expires_in, in seconds. If it is missing, or isn't a positive duration that
-// fits a time.Duration, the access token is taken to last defaultLifetime.
-func parseLifetime(expiresIn json.Number) time.Duration {
-	seconds, err := expiresIn.Float64()
+// parseLifetime reads expires_in, in seconds: a JSON number, or a string holding one, such as
+// "3600". If it is missing, isn't a number, or isn't a positive duration that fits a time.Duration,
+// the access token is taken to last defaultLifetime. The tokens are good either way, so a bad
+// expires_in must not turn a grant into a failure: that would drop an already-rotated refresh token.
+func parseLifetime(expiresIn json.RawMessage) time.Duration {
+	var number json.Number // accepts a number, or a string holding a valid one
+	if err := json.Unmarshal(expiresIn, &number); err != nil {
+		return defaultLifetime
+	}
+	seconds, err := number.Float64()
 	if err != nil || seconds <= 0 || seconds >= maxLifetimeSeconds {
 		return defaultLifetime
 	}

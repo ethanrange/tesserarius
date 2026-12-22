@@ -12,7 +12,7 @@ tesserarius is the one holder of the refresh token, and the reader only ever see
 
 ## How it behaves
 
-- It refreshes once at start, and then when 80% of the access token's `expires_in` has passed. `expires_in` may be a number or a string; if it is missing, zero, negative or too large, the access token is taken to last 5 minutes.
+- It refreshes once at start, and then when 80% of the access token's `expires_in` has passed. `expires_in` may be a number or a string holding one; if it is missing, not a number, zero, negative or too large, the access token is taken to last 5 minutes.
 - After each refresh it saves the new refresh token first and only then writes the access token. Both files are replaced atomically and are mode 0600. If the save fails, it keeps the new tokens in memory and retries the save, without refreshing again.
 - An OAuth error on a 4xx response other than 429 (such as `invalid_grant`) is final for that refresh token. tesserarius logs `sign in again`, never presents that token again, and checks the file every 10 seconds for a new one.
 - HTTP 429, 5xx, other unexpected responses and network errors are retried, backing off from 5 seconds to 5 minutes.
