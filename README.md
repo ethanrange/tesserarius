@@ -12,7 +12,7 @@ tesserarius is the one holder of the refresh token, and the reader only ever see
 
 ## How it behaves
 
-- It refreshes once at start, and then when 80% of the access token's `expires_in` has passed (5 minutes if the provider doesn't send `expires_in`).
+- It refreshes once at start, and then when 80% of the access token's `expires_in` has passed. `expires_in` may be a number or a string; if it is missing, zero, negative or too large, the access token is taken to last 5 minutes.
 - After each refresh it saves the new refresh token first and only then writes the access token. Both files are replaced atomically and are mode 0600. If the save fails, it keeps the new tokens in memory and retries the save, without refreshing again.
 - An OAuth error on a 4xx response other than 429 (such as `invalid_grant`) is final for that refresh token. tesserarius logs `sign in again`, never presents that token again, and checks the file every 10 seconds for a new one.
 - HTTP 429, 5xx, other unexpected responses and network errors are retried, backing off from 5 seconds to 5 minutes.
@@ -29,7 +29,7 @@ All settings are environment variables.
 | `TESSERARIUS_TOKEN_URL` | yes | The provider's token endpoint. Must be `https`. |
 | `TESSERARIUS_CLIENT_ID` | yes | The OAuth client ID. |
 | `TESSERARIUS_CLIENT_SECRET_FILE` | no | A file holding the client secret. Leave unset for public clients. |
-| `TESSERARIUS_CLIENT_AUTH` | no | How to send the client credentials: `post` (in the form, the default) or `basic` (HTTP Basic). |
+| `TESSERARIUS_CLIENT_AUTH` | no | How to send the client credentials: `post` (in the form, the default) or `basic` (HTTP Basic, which needs a client secret). |
 | `TESSERARIUS_SCOPE` | no | A `scope` to send with each refresh. |
 | `TESSERARIUS_RESOURCE` | no | A `resource` to send with each refresh (RFC 8707). |
 | `TESSERARIUS_REFRESH_TOKEN_FILE` | yes | The refresh token. tesserarius reads and rewrites it, so its directory must be writable. |
@@ -92,7 +92,13 @@ Share the access token's directory, not the file itself. tesserarius replaces th
 docker build -t tesserarius .
 ```
 
-or, with Go installed, `go build`. Run the tests with `go test -race ./...`.
+or, with Go installed, `go build`. Run the tests with `go test -race ./...`, and fuzz the token response parser with `go test -fuzz=FuzzParseReply`.
+
+## How the code is laid out
+
+All the decisions are in `core.go`, a pure state machine: `step` takes the current state, an event (the token was read, the provider granted or rejected a refresh, a save failed, a wait ended) and the time, and returns the next state, the lines to log and a command (read the token file, post a refresh, save these tokens, wait this long, stop). `shell.go` is the only code with effects: it runs each command and feeds the result back as the next event. `reply.go` turns the token endpoint's response into an event, `config.go` parses the environment, and `secret.go` holds the token types, which print as `[redacted]` however they are printed or logged.
+
+The core's tests generate thousands of runs with random events and check properties over each one, for instance that a rejected token is not presented again and that nothing refreshes while tokens are unsaved. They also compare the core with a reference model of the loop it replaced. The generated tests log their seed; replay one with `go test -run TestStepProperties -args -seed=N`.
 
 ## Licence
 
