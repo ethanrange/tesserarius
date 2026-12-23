@@ -9,6 +9,7 @@ RUN mkdir -p /dirs/state /dirs/out && chmod 0700 /dirs/state && chmod 0755 /dirs
 
 FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 COPY --from=build /tesserarius /tesserarius
-COPY --from=build --chown=65534:65534 /dirs /
+COPY --from=build --chown=65534:65534 /dirs/state /state
+COPY --from=build --chown=65534:65534 /dirs/out /out
 USER 65534:65534
 ENTRYPOINT ["/tesserarius"]
