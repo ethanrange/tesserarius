@@ -27,7 +27,7 @@ const Version = "0.1.0-dev"
 // refresh, and saving what it returned, always run to the end.
 func Run(ctx context.Context, log *slog.Logger, client *http.Client, c Config) {
 	log.Info("starting", "version", Version, "token_url", c.tokenURL)
-	s, cmd := core.Start()
+	s, cmd := core.Start(c.refreshAt)
 	for {
 		var e core.Event
 		switch cmd := cmd.(type) {

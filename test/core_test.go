@@ -6,6 +6,8 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"math"
+	"math/big"
 	"math/rand/v2"
 	"strings"
 	"testing"
@@ -36,9 +38,14 @@ type step struct {
 var pool = []string{"refresh-a", "refresh-b", "refresh-c"} // so tokens recur, rejected ones too
 
 // generate makes a run by answering each command with an event it can produce. Each run draws its
-// own bias, so runs cover very different regimes: a provider that mostly fails, a full disk, and
-// so on. Every token is a new value, even when its text recurs.
-func generate(r *rand.Rand) []step {
+// own refresh percentage and bias, so runs cover very different regimes: a provider that mostly
+// fails, a full disk, and so on. Every token is a new value, even when its text recurs.
+func generate(r *rand.Rand) (int, []step) {
+	percent := 1 + r.IntN(99)
+	refreshAt, err := core.NewRefreshPercent(percent)
+	if err != nil {
+		panic(err)
+	}
 	p := r.Float64
 	signIn, readFails, grants, rejects, rotates, saveFails, stops := 0.5*p(), 0.3*p(), p(), p(), p(), p(), 0.1*p()
 	chance := func(q float64) bool { return r.Float64() < q }
@@ -52,7 +59,7 @@ func generate(r *rand.Rand) []step {
 		return mint("refresh")
 	}
 	file, now := pool[0], time.Unix(0, 0)
-	s, cmd := core.Start()
+	s, cmd := core.Start(refreshAt)
 	var run []step
 	for len(run) < 300 {
 		var e core.Event
@@ -70,8 +77,9 @@ func generate(r *rand.Rand) []step {
 			took = upTo(8 * time.Second)
 			switch {
 			case chance(grants):
-				lifetimes := []time.Duration{1 + upTo(10*time.Second), core.DefaultLifetime, time.Hour, 1 + upTo(24*time.Hour)}
-				g := core.Granted{Access: core.NewAccessToken(mint("access")), Lifetime: lifetimes[r.IntN(4)]}
+				lifetimes := []time.Duration{1 + upTo(10*time.Second), core.DefaultLifetime, time.Hour, 1 + upTo(24*time.Hour),
+					1 + upTo(time.Duration(math.MaxInt64/int64(time.Second))*time.Second)} // as long as parseLifetime allows
+				g := core.Granted{Access: core.NewAccessToken(mint("access")), Lifetime: lifetimes[r.IntN(len(lifetimes))]}
 				if chance(rotates) {
 					g.Refresh = core.Some(core.NewRefreshToken(someRefresh()))
 				}
@@ -95,14 +103,14 @@ func generate(r *rand.Rand) []step {
 				e, took = core.StopRequested{}, upTo(c.Duration)
 			}
 		case core.Stop:
-			return run
+			return percent, run
 		}
 		now = now.Add(took)
 		t := core.Step(s, e, now)
 		run = append(run, step{cmd, e, now, t})
 		s, cmd = t.Next, t.Do
 	}
-	return run
+	return percent, run
 }
 
 // describe shows a command with its tokens, for comparing commands.
@@ -122,7 +130,7 @@ func describe(c core.Command) string {
 
 // check works out, from a run's history alone, the command the guarantees require after each
 // event, and returns the first step where the core's differs. It reports the cases it sees.
-func check(run []step, reached func(string)) error {
+func check(percent int, run []step, reached func(string)) error {
 	var unsaved core.Option[core.Granted]
 	var grantedAt time.Time
 	dead := ""          // the token last rejected since the last save
@@ -159,9 +167,13 @@ func check(run []step, reached func(string)) error {
 			if want == core.Command(core.Wait{Duration: core.RetryMax}) {
 				reached("backed off to RetryMax")
 			}
-		case core.Saved: // refresh at 80% of the lifetime, counted from the grant
+		case core.Saved: // refresh at the percentage of the lifetime, counted from the grant
 			g, _ := unsaved.Get()
-			want = core.Wait{Duration: max(grantedAt.Add(g.Lifetime*4/5).Sub(st.at), 0)}
+			product := new(big.Int).Mul(big.NewInt(int64(g.Lifetime)), big.NewInt(int64(percent)))
+			want = core.Wait{Duration: max(grantedAt.Add(time.Duration(product.Quo(product, big.NewInt(100)).Int64())).Sub(st.at), 0)}
+			if g.Lifetime > math.MaxInt64/99 {
+				reached("saved a lifetime too long for lifetime*percent to fit")
+			}
 			if saveFailed {
 				reached("saved after a failed save")
 			}
@@ -200,7 +212,13 @@ func TestStep(t *testing.T) {
 	counts := map[string]int{}
 	for i := range runs {
 		reached := map[string]bool{}
-		if err := check(generate(r), func(c string) { reached[c] = true }); err != nil {
+		percent, run := generate(r)
+		if percent <= 33 {
+			reached["refresh percentage 33 or under"] = true
+		} else if percent >= 67 {
+			reached["refresh percentage 67 or over"] = true
+		}
+		if err := check(percent, run, func(c string) { reached[c] = true }); err != nil {
 			t.Fatalf("run %d: %v", i, err)
 		}
 		for c := range reached {
@@ -213,6 +231,7 @@ func TestStep(t *testing.T) {
 	for _, c := range []string{"skipped the rejected token", "presented a new token after a rejection",
 		"token file unreadable", "granted a new refresh token", "granted without a new refresh token",
 		"backed off to RetryMax", "saved after a failed save", "refresh due at once after a save",
+		"refresh percentage 33 or under", "refresh percentage 67 or over", "saved a lifetime too long for lifetime*percent to fit",
 		"stopped with tokens unsaved", "stopped with nothing unsaved"} {
 		t.Logf("%-42s %4.1f%%", c, 100*float64(counts[c])/runs)
 		if counts[c] < runs/10 {
@@ -227,7 +246,8 @@ func TestSecretsAreRedacted(t *testing.T) {
 	for range 100 {
 		text := randomText(r, "")
 		rt, at := core.NewRefreshToken(text), core.NewAccessToken(text)
-		s, _ := core.Start()
+		eighty, _ := core.NewRefreshPercent(80)
+		s, _ := core.Start(eighty)
 		refreshing := core.Step(s, core.TokenRead{Token: rt}, time.Unix(0, 0))
 		saving := core.Step(refreshing.Next, core.Granted{Access: at, Refresh: core.Some(rt), Lifetime: time.Hour}, time.Unix(0, 0))
 		var out bytes.Buffer

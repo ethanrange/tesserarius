@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"strconv"
 
 	"github.com/ethanrange/tesserarius/internal/core"
 )
@@ -16,6 +17,7 @@ type Config struct {
 	tokenURL         string // an absolute https URL
 	auth             clientAuth
 	scope, resource  string // sent with each refresh, unless empty
+	refreshAt        core.RefreshPercent
 	refreshTokenFile string
 	accessTokenFile  string
 }
@@ -61,6 +63,17 @@ func LoadConfig() (Config, error) {
 			return Config{}, err
 		}
 		secret = core.Some(core.NewClientSecret(text))
+	}
+	percent := "80"
+	if v, ok := os.LookupEnv("TESSERARIUS_REFRESH_PERCENT"); ok {
+		percent = v
+	}
+	n, err := strconv.Atoi(percent)
+	if err == nil {
+		c.refreshAt, err = core.NewRefreshPercent(n)
+	}
+	if err != nil {
+		return Config{}, errors.New("TESSERARIUS_REFRESH_PERCENT must be a whole number from 1 to 99")
 	}
 	s, hasSecret := secret.Get()
 	switch method := os.Getenv("TESSERARIUS_CLIENT_AUTH"); {

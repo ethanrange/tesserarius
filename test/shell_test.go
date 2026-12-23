@@ -53,6 +53,18 @@ func TestLoadConfigRejects(t *testing.T) {
 			}
 		})
 	}
+	for _, v := range []string{"", "0", "100", "-5", "80.5", "eighty", " 80", "1e2"} {
+		t.Setenv("TESSERARIUS_REFRESH_PERCENT", v)
+		if _, err := shell.LoadConfig(); err == nil {
+			t.Errorf("TESSERARIUS_REFRESH_PERCENT=%q was accepted", v)
+		}
+	}
+	for _, v := range []string{"1", "50", "80", "99"} {
+		t.Setenv("TESSERARIUS_REFRESH_PERCENT", v)
+		if _, err := shell.LoadConfig(); err != nil {
+			t.Errorf("TESSERARIUS_REFRESH_PERCENT=%q: %v", v, err)
+		}
+	}
 }
 
 func TestSecondInstanceIsRefused(t *testing.T) {
