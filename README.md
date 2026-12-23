@@ -10,7 +10,7 @@ Tesserarius handles refreshing OAuth access tokens for services returning single
 
 Some providers issue single-use refresh tokens for renewing an OAuth access token. Each refresh returns a new refresh token, and the old one stops working. Whoever refreshes must save each new refresh token. Programs that only read secrets (e.g. credential-injecting proxies like [iron-proxy](https://github.com/paradigmxyz/iron-proxy)) cannot do this, so cannot refresh for themselves.
 
-Tesserarius (by default) refreshes at 80% of the access token's lifetime, saves the new refresh token, and then writes the access token to disk. Failures are retried with a backoff. If the provider rejects the refresh token, signing in again is required - Tesserarius logs an error and waits for a new refresh token. Tokens themselves are never logged.
+Tesserarius (by default) refreshes at 80% of the access token's lifetime, saves the new refresh token, and then writes the access token to disk. Failures are retried with a backoff. If the provider rejects the refresh token, signing in again is required: Tesserarius logs an error and waits for a new refresh token. Tokens themselves are never logged.
 
 ## Getting started
 
