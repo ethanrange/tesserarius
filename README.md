@@ -1,22 +1,22 @@
-# tesserarius
+# Tesserarius
 
 > [The tesserarius] attends every day at sunset at the tent of the tribune, and receiving from him the watchword [the *tessera*] — that is a wooden tablet with the word inscribed on it — … passes on the watchword and tablet … to the commander of the next maniple.
 >
 > — Polybius, *Histories* 6.34, translated by W. R. Paton
 
-tesserarius receives each new OAuth token from the provider before the old one expires, and passes it on to the program that needs it.
+Tesserarius handles refreshing OAuth access tokens for services returning single-use refresh tokens. It receives each new OAuth token from the provider before the old one expires, and forwards it to programs that use it.
 
-## Why and how
+## Why
 
-Some providers issue single-use refresh tokens: each refresh returns a new one and the old one stops working. Whoever refreshes must save the new token, and only one program may hold it, so programs that only read secrets, like credential-injecting proxies, can't refresh for themselves.
+Some providers issue single-use refresh tokens for renewing an OAuth access token. Each refresh returns a new refresh token, and the old one stops working. Whoever refreshes must save the new refresh token, which is then single use. Programs that only read secrets (e.g. credential-injecting proxies like iron-proxy) cannot refresh for themselves.
 
-tesserarius refreshes at 80% of the access token's lifetime, saves the new refresh token, and only then writes the access token. Failures are retried with backoff. If the provider rejects the refresh token, it logs `sign in again` and waits for a new one to appear in the file. Tokens are never logged, and a lock stops a second copy sharing the same refresh token.
+Tesserarius (by default) refreshes at 80% of the access token's lifetime, saves the new refresh token, and then writes the access token to disk. Failures are retried with a backoff. If the provider rejects the refresh token, you must sign in again - Tesserarius logs an error and waits for a new refresh token. Tokens themselves are never logged.
 
 ## Getting started
 
 ### Configuration
 
-All settings are environment variables.
+The following settings can be configured for Tesserarius:
 
 | Variable | Required | Meaning |
 | --- | --- | --- |
@@ -29,15 +29,20 @@ All settings are environment variables.
 | `TESSERARIUS_REFRESH_TOKEN_FILE` | yes | The refresh token. tesserarius rewrites it, so its directory must be writable. |
 | `TESSERARIUS_ACCESS_TOKEN_FILE` | yes | Where to write the access token. Its directory must be writable. |
 
-It exits with status 2 on bad configuration and 1 if another copy holds the lock.
-
 ### Building
+
+To build Tesserarius:
 
 ```sh
 docker build -t tesserarius .
 ```
 
-or, with Go installed, `go build ./cmd/tesserarius`. Run the tests with `go test -race ./...`.
+or, with Go installed:
+
+```sh
+go build ./cmd/tesserarius
+go test -race ./...`
+```
 
 ### Running
 
@@ -52,25 +57,25 @@ services:
       TESSERARIUS_REFRESH_TOKEN_FILE: /state/refresh_token
       TESSERARIUS_ACCESS_TOKEN_FILE: /out/access_token
     volumes:
-      - tesserarius-state:/state    # only tesserarius sees the refresh token
+      - tesserarius-state:/state
       - access-token:/out
 
   reader:
     image: example/proxy
     user: "65534:65534"
     volumes:
-      - access-token:/run/access-token:ro    # reads /run/access-token/access_token
+      - access-token:/run/access-token:ro
 
 volumes:
   tesserarius-state:
   access-token:
 ```
 
-The image runs as uid 65534 and writes its files at mode 0600, so the reader must run as 65534 too. tesserarius doesn't do the first sign-in; use any OAuth client, such as [oauth2c](https://github.com/cloudentity/oauth2c), to get the refresh token. Then:
+The image runs as uid 65534 and writes its files at mode 0600, so the reader must run as 65534 too. Tesserarius does not perform the first sign-in - use any OAuth client (such as [oauth2c](https://github.com/cloudentity/oauth2c)) to get the refresh token. Then:
 
 ```sh
 docker compose run --rm -T tesserarius sign-in < refresh_token
 docker compose up -d
 ```
 
-To sign in again, run the same `sign-in` command; a running tesserarius picks the new token up within 10 seconds. The reader must re-read the access token file, which is replaced on each refresh. Run one tesserarius per sign-in.
+To sign in again (e.g. after a refresh rejection), run the same `sign-in` command. A running Tesserarius picks the new token up within ~10 seconds.
