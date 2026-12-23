@@ -1,6 +1,6 @@
 # tesserarius
 
-> From the tenth maniple … a man is chosen who is relieved from guard duty, and he attends every day at sunset at the tent of the tribune, and receiving from him the watchword — that is a wooden tablet with the word inscribed on it — takes his leave, and on returning to his quarters passes on the watchword and tablet before witnesses to the commander of the next maniple.
+> He attends every day at sunset at the tent of the tribune, and receiving from him the watchword — that is a wooden tablet with the word inscribed on it — … passes on the watchword and tablet … to the commander of the next maniple.
 >
 > — Polybius, *Histories* 6.34, translated by W. R. Paton
 
