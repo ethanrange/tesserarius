@@ -4,7 +4,11 @@ COPY go.mod ./
 COPY cmd ./cmd
 COPY internal ./internal
 RUN CGO_ENABLED=0 go build -trimpath -ldflags=-s -o /tesserarius ./cmd/tesserarius
+# Empty volume mount points, so a new named volume starts owned by 65534. Distroless has no shell.
+RUN mkdir -p /dirs/state /dirs/out && chmod 0700 /dirs/state && chmod 0755 /dirs/out
 
 FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 COPY --from=build /tesserarius /tesserarius
+COPY --from=build --chown=65534:65534 /dirs /
+USER 65534:65534
 ENTRYPOINT ["/tesserarius"]

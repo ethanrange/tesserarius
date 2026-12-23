@@ -1,6 +1,6 @@
 # tesserarius
 
-> He attends every day at sunset at the tent of the tribune, and receiving from him the watchword — that is a wooden tablet with the word inscribed on it — … passes on the watchword and tablet … to the commander of the next maniple.
+> [The tesserarius] attends every day at sunset at the tent of the tribune, and receiving from him the watchword — that is a wooden tablet with the word inscribed on it — … passes on the watchword and tablet … to the commander of the next maniple.
 >
 > — Polybius, *Histories* 6.34, translated by W. R. Paton
 
@@ -45,7 +45,6 @@ or, with Go installed, `go build ./cmd/tesserarius`. Run the tests with `go test
 services:
   tesserarius:
     image: tesserarius
-    user: "65534:65534"
     restart: unless-stopped
     environment:
       TESSERARIUS_TOKEN_URL: https://auth.example.com/oauth/token
@@ -53,23 +52,25 @@ services:
       TESSERARIUS_REFRESH_TOKEN_FILE: /state/refresh_token
       TESSERARIUS_ACCESS_TOKEN_FILE: /out/access_token
     volumes:
-      - ./tesserarius:/state    # only tesserarius sees the refresh token
-      - ./access-token:/out
+      - tesserarius-state:/state    # only tesserarius sees the refresh token
+      - access-token:/out
 
   reader:
     image: example/proxy
     user: "65534:65534"
     volumes:
-      - ./access-token:/run/access-token:ro    # reads /run/access-token/access_token
+      - access-token:/run/access-token:ro    # reads /run/access-token/access_token
+
+volumes:
+  tesserarius-state:
+  access-token:
 ```
 
-tesserarius doesn't do the first sign-in. Use any OAuth client, such as [oauth2c](https://github.com/cloudentity/oauth2c), and put the refresh token it gets in place before the first start. The files are mode 0600, so run tesserarius as the reader's uid:
+The image runs as uid 65534 and writes its files at mode 0600, so the reader must run as 65534 too. tesserarius doesn't do the first sign-in; use any OAuth client, such as [oauth2c](https://github.com/cloudentity/oauth2c), to get the refresh token. Then:
 
 ```sh
-mkdir tesserarius access-token
-sudo chown 65534:65534 tesserarius access-token
-sudo chmod 700 tesserarius
-sudo install -o 65534 -g 65534 -m 600 refresh_token tesserarius/refresh_token
+docker compose run --rm -T tesserarius sign-in < refresh_token
+docker compose up -d
 ```
 
-Share the access token's directory, not the file: tesserarius replaces the file on each refresh, and the reader must re-read it. To sign in again, write a new refresh token to the same file; tesserarius picks it up within 10 seconds. Run one tesserarius per sign-in.
+To sign in again, run the same `sign-in` command; a running tesserarius picks the new token up within 10 seconds. The reader must re-read the access token file, which is replaced on each refresh. Run one tesserarius per sign-in.

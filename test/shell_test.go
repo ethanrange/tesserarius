@@ -143,3 +143,36 @@ func (l *lockedBuffer) Write(p []byte) (int, error) {
 	return l.b.Write(p)
 }
 func (l *lockedBuffer) String() string { l.mu.Lock(); defer l.mu.Unlock(); return l.b.String() }
+
+// sign-in writes what it reads at 0600, without one trailing newline, and refuses empty input or
+// whitespace inside it, leaving the file alone and the token out of the error.
+func TestSignIn(t *testing.T) {
+	r := newRand(t)
+	c, dir := loadConfig(t, "https://auth.example.com/token")
+	path := filepath.Join(dir, "refresh_token")
+	for range 50 {
+		token := randomText(r, "rt-")
+		if err := shell.SignIn(c, strings.NewReader(token+pick(r, "", "\n"))); err != nil {
+			t.Fatal(err)
+		}
+		b, err := os.ReadFile(path)
+		info, _ := os.Stat(path)
+		if err != nil || string(b) != token || info.Mode().Perm() != 0o600 {
+			t.Fatalf("file holds %q (%v), mode %v; want %q at 0600", b, err, info.Mode().Perm(), token)
+		}
+		bad := pick(r, "", "\n", "\n\n", token+"\n\n", token+"\r\n", token+" ", " "+token,
+			token[:6]+"\n"+token[6:], token[:6]+"\t"+token[6:])
+		err = shell.SignIn(c, strings.NewReader(bad))
+		if err == nil {
+			t.Fatalf("%q was accepted", bad)
+		}
+		for _, part := range strings.Fields(bad) {
+			if strings.Contains(err.Error(), part) {
+				t.Fatalf("the error %q shows the input", err)
+			}
+		}
+		if b, _ := os.ReadFile(path); string(b) != token {
+			t.Fatalf("refused input changed the file to %q", b)
+		}
+	}
+}

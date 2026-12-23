@@ -5,6 +5,7 @@ package shell
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -15,6 +16,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/ethanrange/tesserarius/internal/core"
 )
@@ -191,4 +193,18 @@ func Lock(c Config) (*os.File, error) {
 		return nil, fmt.Errorf("another tesserarius is using %s: %w", c.refreshTokenFile, err)
 	}
 	return f, nil
+}
+
+// SignIn writes the refresh token read from stdin, so that a running tesserarius picks it up. It
+// takes no lock, and its errors never include the input.
+func SignIn(c Config, stdin io.Reader) error {
+	b, err := io.ReadAll(io.LimitReader(stdin, 1<<16))
+	if err != nil {
+		return err
+	}
+	token := strings.TrimSuffix(string(b), "\n")
+	if token == "" || strings.IndexFunc(token, unicode.IsSpace) >= 0 {
+		return errors.New("stdin must hold one refresh token, on one line")
+	}
+	return writeFileAtomic(c.refreshTokenFile, token)
 }
