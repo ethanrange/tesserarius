@@ -8,7 +8,7 @@ Tesserarius handles refreshing OAuth access tokens for services returning single
 
 ## Why
 
-Some providers issue single-use refresh tokens for renewing an OAuth access token. Each refresh returns a new refresh token, and the old one stops working. Whoever refreshes must save the new refresh token, which is then single use. Programs that only read secrets (e.g. credential-injecting proxies like iron-proxy) cannot refresh for themselves.
+Some providers issue single-use refresh tokens for renewing an OAuth access token. Each refresh returns a new refresh token, and the old one stops working. Whoever refreshes must save the new refresh token, which is then single use. Programs that only read secrets (e.g. credential-injecting proxies like [iron-proxy](https://github.com/paradigmxyz/iron-proxy)) cannot refresh for themselves.
 
 Tesserarius (by default) refreshes at 80% of the access token's lifetime, saves the new refresh token, and then writes the access token to disk. Failures are retried with a backoff. If the provider rejects the refresh token, you must sign in again - Tesserarius logs an error and waits for a new refresh token. Tokens themselves are never logged.
 
@@ -26,7 +26,7 @@ The following settings can be configured for Tesserarius:
 | `TESSERARIUS_CLIENT_AUTH` | no | How to send the client credentials: `post` (in the form, the default) or `basic` (HTTP Basic, which needs a client secret). |
 | `TESSERARIUS_SCOPE` | no | A `scope` to send with each refresh. |
 | `TESSERARIUS_RESOURCE` | no | A `resource` to send with each refresh (RFC 8707). |
-| `TESSERARIUS_REFRESH_TOKEN_FILE` | yes | The refresh token. tesserarius rewrites it, so its directory must be writable. |
+| `TESSERARIUS_REFRESH_TOKEN_FILE` | yes | The refresh token. Tesserarius rewrites it, so its directory must be writable. |
 | `TESSERARIUS_ACCESS_TOKEN_FILE` | yes | Where to write the access token. Its directory must be writable. |
 
 ### Building
