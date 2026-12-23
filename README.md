@@ -1,12 +1,10 @@
 # tesserarius
 
-> *Tesserarii qui tesseram per contubernia militum nuntiant; tessera autem dicitur praeceptum ducis, quo uel ad aliquod opus uel ad bellum mouetur exercitus.*
+> From the tenth maniple … a man is chosen who is relieved from guard duty, and he attends every day at sunset at the tent of the tribune, and receiving from him the watchword — that is a wooden tablet with the word inscribed on it — takes his leave, and on returning to his quarters passes on the watchword and tablet before witnesses to the commander of the next maniple.
 >
-> The tesserarii carry the tessera round the soldiers' tents. The tessera is the commander's order, by which the army is moved to some work or to battle.
->
-> — Vegetius, *Epitoma rei militaris* 2.7
+> — Polybius, *Histories* 6.34, translated by W. R. Paton
 
-tesserarius keeps an OAuth sign-in alive when the provider rotates refresh tokens. It is the one holder of the refresh token, and passes each new access token to another program through a file.
+That soldier was the *tesserarius*. This one does the same for an OAuth sign-in: it fetches each new access token before the old one expires, and passes it to the program that needs it through a file.
 
 ## Why and how
 
