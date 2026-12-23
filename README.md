@@ -1,10 +1,10 @@
 # tesserarius
 
-> [The tesserarius] attends every day at sunset at the tent of the tribune, and receiving from him the watchword — that is a wooden tablet with the word inscribed on it — … passes on the watchword and tablet … to the commander of the next maniple.
+> [The tesserarius] attends every day at sunset at the tent of the tribune, and receiving from him the watchword [the *tessera*] — that is a wooden tablet with the word inscribed on it — … passes on the watchword and tablet … to the commander of the next maniple.
 >
 > — Polybius, *Histories* 6.34, translated by W. R. Paton
 
-That soldier was the *tesserarius*. This one does the same for an OAuth sign-in: it fetches each new access token before the old one expires, and passes it to the program that needs it through a file.
+tesserarius receives each new OAuth token from the provider before the old one expires, and passes it on to the program that needs it.
 
 ## Why and how
 
