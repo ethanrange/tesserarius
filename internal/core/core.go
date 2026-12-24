@@ -162,14 +162,17 @@ type Transition struct {
 }
 
 func Start(refreshAt RefreshFraction, lifetime time.Duration) (State, Command) {
+	if !(refreshAt.f > 0 && refreshAt.f <= 1) {
+		panic("Start: refresh fraction out of range") // e.g. a zero RefreshFraction{}
+	}
+	if lifetime < 0 {
+		panic("Start: negative lifetime")
+	}
 	return State{refreshAt: refreshAt, lifetime: lifetime, phase: reading{}, retry: RetryMin}, ReadRefreshToken{}
 }
 
 // now is when e happened.
 func Step(s State, e Event, now time.Time) Transition {
-	assert(s.retry >= RetryMin && s.retry <= RetryMax, "retry out of range")
-	assert(s.refreshAt.f > 0 && s.refreshAt.f <= 1, "refresh fraction out of range")
-	assert(s.lifetime >= 0, "negative lifetime")
 	switch p := s.phase.(type) {
 	case reading:
 		switch e := e.(type) {
@@ -188,7 +191,9 @@ func Step(s State, e Event, now time.Time) Transition {
 			if s.lifetime > 0 {
 				e.Lifetime = s.lifetime
 			}
-			assert(e.Lifetime > 0, "lifetime isn't positive")
+			if e.Lifetime <= 0 {
+				panic("Step: granted a lifetime that isn't positive")
+			}
 			tokens := unsaved{e, now.Add(s.refreshAt.of(e.Lifetime))}
 			return Transition{Next: s.in(saving{tokens}), Do: tokens.save()}
 		case Rejected:
@@ -252,10 +257,4 @@ func (u unsaved) save() Command { return SaveTokens{Refresh: u.Refresh, Access: 
 
 func logs(level slog.Level, msg string, attrs ...slog.Attr) []LogLine {
 	return []LogLine{{Level: level, Msg: msg, Attrs: attrs}}
-}
-
-func assert(ok bool, invariant string) {
-	if !ok {
-		panic("invariant violated: " + invariant)
-	}
 }
