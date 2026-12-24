@@ -58,7 +58,7 @@ func NewClient() *http.Client {
 	}
 }
 
-func refresh(client *http.Client, c Config, token core.RefreshToken) core.Reply {
+func refresh(client *http.Client, c Config, token core.RefreshToken) core.RefreshOutcome {
 	form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {token.Reveal()}}
 	if c.scope != "" {
 		form.Set("scope", c.scope)
@@ -98,7 +98,7 @@ func refresh(client *http.Client, c Config, token core.RefreshToken) core.Reply 
 	return core.ParseReply(resp.StatusCode, body)
 }
 
-func readRefreshToken(path string) core.Event {
+func readRefreshToken(path string) core.ReadOutcome {
 	text, err := readSecretFile(path)
 	if err != nil {
 		return core.TokenUnreadable{Reason: err.Error()}
@@ -119,7 +119,7 @@ func readSecretFile(path string) (string, error) {
 }
 
 // The refresh token goes first: it may be the only copy.
-func save(c Config, cmd core.SaveTokens) core.Event {
+func save(c Config, cmd core.SaveTokens) core.SaveOutcome {
 	if cmd.Refresh != nil {
 		if err := writeFileAtomic(c.refreshTokenFile, cmd.Refresh.Reveal()); err != nil {
 			return core.SaveFailed{Reason: err.Error()}
@@ -159,7 +159,7 @@ func writeFileAtomic(path, data string) error {
 	return d.Sync() // makes the rename durable
 }
 
-func sleep(ctx context.Context, d time.Duration) core.Event {
+func sleep(ctx context.Context, d time.Duration) core.WaitOutcome {
 	if ctx.Err() != nil {
 		return core.StopRequested{}
 	}

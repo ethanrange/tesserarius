@@ -21,7 +21,7 @@ func randomText(r *rand.Rand, prefix string) string {
 	return string(b)
 }
 
-func describeReply(r core.Reply) string {
+func describeReply(r core.RefreshOutcome) string {
 	switch r := r.(type) {
 	case core.Granted:
 		refresh := ""

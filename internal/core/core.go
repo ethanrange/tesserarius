@@ -63,19 +63,24 @@ type unsaved struct {
 
 type Event interface{ isEvent() }
 
+type ReadOutcome interface {
+	Event
+	isReadOutcome()
+}
+
 type (
-	TokenRead       struct{ Token RefreshToken } // outcome of ReadRefreshToken
-	TokenUnreadable struct{ Reason string }      // outcome of ReadRefreshToken
-	Saved           struct{}                     // outcome of SaveTokens
-	SaveFailed      struct{ Reason string }      // outcome of SaveTokens
-	WaitEnded       struct{}                     // outcome of Wait
-	StopRequested   struct{}                     // outcome of Wait, cut short by a stop signal
+	TokenRead       struct{ Token RefreshToken }
+	TokenUnreadable struct{ Reason string }
 )
 
-// Reply is the outcome of PostRefresh.
-type Reply interface {
+func (TokenRead) isEvent()             {}
+func (TokenUnreadable) isEvent()       {}
+func (TokenRead) isReadOutcome()       {}
+func (TokenUnreadable) isReadOutcome() {}
+
+type RefreshOutcome interface {
 	Event
-	isReply()
+	isRefreshOutcome()
 }
 
 type (
@@ -88,18 +93,42 @@ type (
 	RefreshFailed struct{ Reason string }
 )
 
-func (TokenRead) isEvent()       {}
-func (TokenUnreadable) isEvent() {}
-func (Saved) isEvent()           {}
-func (SaveFailed) isEvent()      {}
-func (WaitEnded) isEvent()       {}
-func (StopRequested) isEvent()   {}
-func (Granted) isEvent()         {}
-func (Rejected) isEvent()        {}
-func (RefreshFailed) isEvent()   {}
-func (Granted) isReply()         {}
-func (Rejected) isReply()        {}
-func (RefreshFailed) isReply()   {}
+func (Granted) isEvent()                {}
+func (Rejected) isEvent()               {}
+func (RefreshFailed) isEvent()          {}
+func (Granted) isRefreshOutcome()       {}
+func (Rejected) isRefreshOutcome()      {}
+func (RefreshFailed) isRefreshOutcome() {}
+
+type SaveOutcome interface {
+	Event
+	isSaveOutcome()
+}
+
+type (
+	Saved      struct{}
+	SaveFailed struct{ Reason string }
+)
+
+func (Saved) isEvent()            {}
+func (SaveFailed) isEvent()       {}
+func (Saved) isSaveOutcome()      {}
+func (SaveFailed) isSaveOutcome() {}
+
+type WaitOutcome interface {
+	Event
+	isWaitOutcome()
+}
+
+type (
+	WaitEnded     struct{}
+	StopRequested struct{} // a stop signal cut the wait short
+)
+
+func (WaitEnded) isEvent()           {}
+func (StopRequested) isEvent()       {}
+func (WaitEnded) isWaitOutcome()     {}
+func (StopRequested) isWaitOutcome() {}
 
 type Command interface{ isCommand() }
 

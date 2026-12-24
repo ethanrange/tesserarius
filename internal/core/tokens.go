@@ -42,7 +42,7 @@ type wireReply struct {
 }
 
 // An OAuth error on a 4xx other than 429 is final: retrying can get the whole sign-in revoked.
-func ParseReply(status int, body []byte) Reply {
+func ParseReply(status int, body []byte) RefreshOutcome {
 	w := wireReply{ExpiresIn: lifetime(DefaultLifetime)} // for a reply without expires_in
 	jsonErr := json.Unmarshal(body, &w)
 	refused := status >= 400 && status < 500 && status != http.StatusTooManyRequests && w.Error != ""
