@@ -48,7 +48,7 @@ func Run(ctx context.Context, log *slog.Logger, client *http.Client, c Config) {
 	}
 }
 
-// No redirects, so secrets only go to the token URL.
+// Do not follow redirects
 func NewClient() *http.Client {
 	return &http.Client{
 		Timeout:       8 * time.Second, // under Docker's 10s stop grace
