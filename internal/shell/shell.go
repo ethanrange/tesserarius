@@ -116,7 +116,6 @@ func readSecretFile(path string) (string, error) {
 	return text, nil
 }
 
-// The refresh token goes first: it may be the only copy.
 func save(c Config, cmd core.SaveTokens) core.SaveOutcome {
 	if cmd.Refresh != nil {
 		if err := writeFileAtomic(c.refreshTokenFile, cmd.Refresh.Reveal()); err != nil {
