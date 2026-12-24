@@ -179,11 +179,11 @@ func Step(s State, e Event, now time.Time) Transition {
 		case TokenRead:
 			// Never present a rejected token again; wait for a new sign-in instead.
 			if s.lastRejected != nil && s.lastRejected.Equal(e.Token) {
-				return Transition{Next: s.in(waitingToRead{}), Do: Wait{Recheck}}
+				return Transition{Next: s.withPhase(waitingToRead{}), Do: Wait{Recheck}}
 			}
-			return Transition{Next: s.in(refreshing{e.Token}), Do: PostRefresh{e.Token}}
+			return Transition{Next: s.withPhase(refreshing{e.Token}), Do: PostRefresh{e.Token}}
 		case TokenUnreadable:
-			return Transition{Next: s.in(waitingToRead{}), Do: Wait{Recheck},
+			return Transition{Next: s.withPhase(waitingToRead{}), Do: Wait{Recheck},
 				Log: logs(slog.LevelError, "failed to read the refresh token", slog.String("err", e.Reason))}
 		}
 	case refreshing:
@@ -196,7 +196,7 @@ func Step(s State, e Event, now time.Time) Transition {
 				panic("Step: granted a lifetime that isn't positive")
 			}
 			tokens := unsaved{e, now.Add(s.refreshAt.of(e.Lifetime))}
-			return Transition{Next: s.in(saving{tokens}), Do: tokens.save()}
+			return Transition{Next: s.withPhase(saving{tokens}), Do: tokens.save()}
 		case Rejected:
 			return Transition{Next: s.rejected(p.token), Do: Wait{Recheck},
 				Log: logs(slog.LevelError, "sign in again: the provider rejected the refresh token",
@@ -220,16 +220,16 @@ func Step(s State, e Event, now time.Time) Transition {
 	case waitingToRead:
 		switch e.(type) {
 		case WaitEnded:
-			return Transition{Next: s.in(reading{}), Do: ReadRefreshToken{}}
+			return Transition{Next: s.withPhase(reading{}), Do: ReadRefreshToken{}}
 		case StopRequested:
-			return Transition{Next: s.in(stopped{}), Do: Stop{}}
+			return Transition{Next: s.withPhase(stopped{}), Do: Stop{}}
 		}
 	case waitingToSave:
 		switch e.(type) {
 		case WaitEnded:
-			return Transition{Next: s.in(saving{p.tokens}), Do: p.tokens.save()}
+			return Transition{Next: s.withPhase(saving{p.tokens}), Do: p.tokens.save()}
 		case StopRequested:
-			return Transition{Next: s.in(stopped{}), Do: Stop{},
+			return Transition{Next: s.withPhase(stopped{}), Do: Stop{},
 				Log: logs(slog.LevelError, "stopping with a new refresh token that could not be saved; sign in again")}
 		}
 	case stopped:
@@ -241,7 +241,7 @@ func Step(s State, e Event, now time.Time) Transition {
 }
 
 // These change a copy: the caller's State is untouched.
-func (s State) in(p phase) State { s.phase = p; return s }
+func (s State) withPhase(p phase) State { s.phase = p; return s }
 
 func (s State) failed(p phase) State {
 	s.phase, s.retry = p, min(s.retry*2, RetryMax)
