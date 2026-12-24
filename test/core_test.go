@@ -209,7 +209,7 @@ func check(fraction float64, lifetime time.Duration, run []step, reached func(st
 		case core.StopRequested: // stop, saying so if new tokens are lost
 			want = core.Stop{}
 			lost := unsaved != nil
-			warned := len(st.out.Log) == 1 && strings.Contains(st.out.Log[0].Msg, "couldn't be saved")
+			warned := len(st.out.Log) == 1 && strings.Contains(st.out.Log[0].Msg, "could not be saved")
 			if lost != warned {
 				return fmt.Errorf("step %d stops with tokens unsaved %v, logging %v", i, lost, st.out.Log)
 			}

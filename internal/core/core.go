@@ -180,7 +180,7 @@ func Step(s State, e Event, now time.Time) Transition {
 			return Transition{Next: s.in(refreshing{e.Token}), Do: PostRefresh{e.Token}}
 		case TokenUnreadable:
 			return Transition{Next: s.in(waitingToRead{}), Do: Wait{Recheck},
-				Log: logs(slog.LevelError, "can't read the refresh token", slog.String("err", e.Reason))}
+				Log: logs(slog.LevelError, "failed to read the refresh token", slog.String("err", e.Reason))}
 		}
 	case refreshing:
 		switch e := e.(type) {
@@ -215,7 +215,7 @@ func Step(s State, e Event, now time.Time) Transition {
 		case SaveFailed:
 			// Retry the save: refreshing again would lose the new refresh token.
 			return Transition{Next: s.failed(waitingToSave{p.tokens}), Do: Wait{s.retry},
-				Log: logs(slog.LevelError, "can't save the new tokens; retrying", slog.String("err", e.Reason), slog.Duration("in", s.retry))}
+				Log: logs(slog.LevelError, "failed to save the new tokens; retrying", slog.String("err", e.Reason), slog.Duration("in", s.retry))}
 		}
 	case waitingToRead:
 		switch e.(type) {
@@ -230,14 +230,14 @@ func Step(s State, e Event, now time.Time) Transition {
 			return Transition{Next: s.in(saving{p.tokens}), Do: p.tokens.save()}
 		case StopRequested:
 			return Transition{Next: s.in(stopped{}), Do: Stop{},
-				Log: logs(slog.LevelError, "stopping with a new refresh token that couldn't be saved; sign in again")}
+				Log: logs(slog.LevelError, "stopping with a new refresh token that could not be saved; sign in again")}
 		}
 	case stopped:
 	default:
 		panic(fmt.Sprintf("Step: unknown phase %T", s.phase))
 	}
 	// Only the types: the values may hold tokens.
-	panic(fmt.Sprintf("Step: event %T can't happen in phase %T", e, s.phase))
+	panic(fmt.Sprintf("Step: event %T cannot happen in phase %T", e, s.phase))
 }
 
 func (s State) in(p phase) State {

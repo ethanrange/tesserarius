@@ -27,7 +27,7 @@ func main() {
 	}
 	if signIn {
 		if err := shell.SignIn(c, os.Stdin); err != nil {
-			log.Error("can't sign in", "err", err)
+			log.Error("failed to sign in", "err", err)
 			os.Exit(1)
 		}
 		log.Info("signed in")
@@ -35,7 +35,7 @@ func main() {
 	}
 	lock, err := shell.Lock(c)
 	if err != nil {
-		log.Error("can't start", "err", err)
+		log.Error("failed to start", "err", err)
 		os.Exit(1)
 	}
 	defer lock.Close()
