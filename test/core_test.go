@@ -216,7 +216,7 @@ func checkRefreshDue(lifetime time.Duration, fraction float64, elapsed, wait tim
 	return nil
 }
 
-// Over generated runs, the core issues exactly the command each event requires.
+// Tests that, over generated runs, the core issues exactly the command each event requires.
 func TestStep(t *testing.T) {
 	reached := map[string]bool{}
 	rapid.Check(t, func(t *rapid.T) {
@@ -244,7 +244,7 @@ func TestStep(t *testing.T) {
 	}
 }
 
-// Tokens never appear when printed or logged, alone or inside a state.
+// Tests that tokens never appear when printed or logged, alone or inside a state.
 func TestSecretsAreRedacted(t *testing.T) {
 	f, _ := core.NewRefreshFraction(0.8)
 	s, _ := core.Start(f, 0)

@@ -37,7 +37,7 @@ func loadConfig(t *testing.T, tokenURL string) (shell.Config, string) {
 	return c, dir
 }
 
-// Bad settings are refused at start-up.
+// Tests that bad settings are refused at start-up.
 func TestLoadConfigRejects(t *testing.T) {
 	t.Setenv("TESSERARIUS_REFRESH_FRACTION", "1") // the largest allowed
 	t.Setenv("TESSERARIUS_ACCESS_TOKEN_LIFETIME", "90s")
@@ -59,7 +59,7 @@ func TestLoadConfigRejects(t *testing.T) {
 	}
 }
 
-// A second copy can't take the lock on the same refresh token.
+// Tests that a second copy can't take the lock on the same refresh token.
 func TestSecondInstanceIsRefused(t *testing.T) {
 	c, _ := loadConfig(t, "https://auth.example.com/token")
 	first, err := shell.Lock(c)
@@ -73,7 +73,7 @@ func TestSecondInstanceIsRefused(t *testing.T) {
 	}
 }
 
-// A full run: rotates the token, writes both files at 0600, ignores a redirect, stops promptly, logs no secrets.
+// Tests a full run: rotating the token, writing both files at 0600, ignoring a redirect, stopping promptly and logging no secrets.
 func TestRun(t *testing.T) {
 	seen := make(chan string, 10)
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -134,7 +134,7 @@ func TestRun(t *testing.T) {
 	}
 }
 
-// sign-in writes one token at 0600, and refuses anything else without changing the file or echoing it.
+// Tests that sign-in writes one token at 0600, and refuses anything else without changing the file or echoing it.
 func TestSignIn(t *testing.T) {
 	c, dir := loadConfig(t, "https://auth.example.com/token")
 	path := filepath.Join(dir, "refresh_token")

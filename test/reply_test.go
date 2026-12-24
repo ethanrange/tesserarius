@@ -38,7 +38,7 @@ var expiresIns = []struct {
 	{`"soon"`, core.DefaultLifetime}, {`true`, core.DefaultLifetime}, {`{}`, core.DefaultLifetime}, {`null`, core.DefaultLifetime},
 }
 
-// Each generated reply is parsed as granted, rejected or failed, as its parts say it should be.
+// Tests that each generated reply is parsed as granted, rejected or failed, as its parts say it should be.
 func TestParseReply(t *testing.T) {
 	reached := map[string]bool{}
 	rapid.Check(t, func(t *rapid.T) {
@@ -85,7 +85,7 @@ func TestParseReply(t *testing.T) {
 	}
 }
 
-// Arbitrary replies never crash the parser, and what it returns fits the status.
+// Tests that arbitrary replies never crash the parser, and that what it returns fits the status.
 func FuzzParseReply(f *testing.F) {
 	f.Add(200, []byte(`{"access_token":"at1","refresh_token":"rt2","expires_in":"soon"}`))
 	f.Add(400, []byte(`{"error":"invalid_grant","error_description":"used"}`))
