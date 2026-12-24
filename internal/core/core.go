@@ -163,7 +163,7 @@ type Transition struct {
 
 func Start(refreshAt RefreshFraction, lifetime time.Duration) (State, Command) {
 	if !(refreshAt.f > 0 && refreshAt.f <= 1) {
-		panic("Start: refresh fraction out of range") // e.g. a zero RefreshFraction{}
+		panic("Start: refresh fraction out of range")
 	}
 	if lifetime < 0 {
 		panic("Start: negative lifetime")
