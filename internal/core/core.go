@@ -64,15 +64,15 @@ type unsaved struct {
 type Event interface{ isEvent() }
 
 type (
-	TokenRead       struct{ Token RefreshToken } // answers ReadRefreshToken
-	TokenUnreadable struct{ Reason string }      // answers ReadRefreshToken
-	Saved           struct{}                     // answers SaveTokens
-	SaveFailed      struct{ Reason string }      // answers SaveTokens
-	WaitEnded       struct{}                     // answers Wait
-	StopRequested   struct{}                     // answers Wait, cut short by a stop signal
+	TokenRead       struct{ Token RefreshToken } // outcome of ReadRefreshToken
+	TokenUnreadable struct{ Reason string }      // outcome of ReadRefreshToken
+	Saved           struct{}                     // outcome of SaveTokens
+	SaveFailed      struct{ Reason string }      // outcome of SaveTokens
+	WaitEnded       struct{}                     // outcome of Wait
+	StopRequested   struct{}                     // outcome of Wait, cut short by a stop signal
 )
 
-// Reply answers PostRefresh.
+// Reply is the outcome of PostRefresh.
 type Reply interface {
 	Event
 	isReply()
