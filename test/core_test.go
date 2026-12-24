@@ -75,7 +75,7 @@ func generate(r *rand.Rand) (int, []step) {
 			switch {
 			case chance(grants):
 				lifetimes := []time.Duration{1 + upTo(10*time.Second), core.DefaultLifetime, time.Hour, 1 + upTo(24*time.Hour),
-					1 + upTo(time.Duration(math.MaxInt64/int64(time.Second))*time.Second)} // as long as parseLifetime allows
+					1 + upTo(time.Duration(math.MaxInt64/int64(time.Second))*time.Second)} // as long as expires_in allows
 				g := core.Granted{Access: core.NewAccessToken(mint("access")), Lifetime: lifetimes[r.IntN(len(lifetimes))]}
 				if chance(rotates) {
 					refresh := core.NewRefreshToken(someRefresh())

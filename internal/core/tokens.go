@@ -34,16 +34,16 @@ func NewAccessToken(text string) AccessToken   { return AccessToken{newSecret(te
 func NewClientSecret(text string) ClientSecret { return ClientSecret{newSecret(text)} }
 
 type wireReply struct {
-	AccessToken      string          `json:"access_token"`
-	RefreshToken     string          `json:"refresh_token"`
-	ExpiresIn        json.RawMessage `json:"expires_in"` // decoded separately, so a bad one can't fail the reply
-	Error            string          `json:"error"`
-	ErrorDescription string          `json:"error_description"`
+	AccessToken      string   `json:"access_token"`
+	RefreshToken     string   `json:"refresh_token"`
+	ExpiresIn        lifetime `json:"expires_in"`
+	Error            string   `json:"error"`
+	ErrorDescription string   `json:"error_description"`
 }
 
 // An OAuth error on a 4xx other than 429 is final: retrying can get the whole sign-in revoked.
 func ParseReply(status int, body []byte) Reply {
-	var w wireReply
+	w := wireReply{ExpiresIn: lifetime(DefaultLifetime)} // for a reply without expires_in
 	jsonErr := json.Unmarshal(body, &w)
 	refused := status >= 400 && status < 500 && status != http.StatusTooManyRequests && w.Error != ""
 	switch {
@@ -56,7 +56,7 @@ func ParseReply(status int, body []byte) Reply {
 	case w.AccessToken == "":
 		return RefreshFailed{"token endpoint returned no access_token"}
 	}
-	g := Granted{Access: NewAccessToken(w.AccessToken), Lifetime: parseLifetime(w.ExpiresIn)}
+	g := Granted{Access: NewAccessToken(w.AccessToken), Lifetime: time.Duration(w.ExpiresIn)}
 	if w.RefreshToken != "" {
 		refresh := NewRefreshToken(w.RefreshToken)
 		g.Refresh = &refresh
@@ -64,18 +64,21 @@ func ParseReply(status int, body []byte) Reply {
 	return g
 }
 
-// Never fails: failing the reply would drop an already-rotated refresh token.
-func parseLifetime(expiresIn json.RawMessage) time.Duration {
+// lifetime is expires_in. It never fails to decode: that would drop an already-rotated refresh token.
+type lifetime time.Duration
+
+func (l *lifetime) UnmarshalJSON(b []byte) error {
+	*l = lifetime(DefaultLifetime)
 	var n json.Number // a number, or a string holding one
-	if json.Unmarshal(expiresIn, &n) != nil {
-		return DefaultLifetime
+	if json.Unmarshal(b, &n) != nil {
+		return nil
 	}
 	seconds, err := n.Float64()
 	if err != nil || seconds <= 0 || seconds >= float64(math.MaxInt64/int64(time.Second)) {
-		return DefaultLifetime
+		return nil
 	}
-	if d := time.Duration(seconds * float64(time.Second)); d > 0 {
-		return d
+	if d := time.Duration(seconds * float64(time.Second)); d > 0 { // else under a nanosecond
+		*l = lifetime(d)
 	}
-	return DefaultLifetime // under a nanosecond
+	return nil
 }
