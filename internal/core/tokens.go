@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// Use a pointer so fmt does not render the unredacted secret
+// Use a pointer so fmt does not render the unredacted secret from an unexported field
 type secret struct{ text *string }
 
 const Redacted = "[redacted]"
