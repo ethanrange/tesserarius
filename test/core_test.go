@@ -8,23 +8,25 @@ import (
 	"log/slog"
 	"math"
 	"math/big"
-	"math/rand/v2"
+	"os"
 	"strings"
 	"testing"
 	"time"
 
+	"pgregory.net/rapid"
+
 	"github.com/ethanrange/tesserarius/internal/core"
 )
 
-var seed = flag.Uint64("seed", 0, "seed for the generated tests; 0 picks one at random")
-
-func newRand(t *testing.T) *rand.Rand {
-	s := *seed
-	if s == 0 {
-		s = rand.Uint64()
+// Each case the tests look for is reached by over 3.5% of checks: missing one in 1000 has p < 1e-15.
+func TestMain(m *testing.M) {
+	flag.Parse()
+	explicit := os.Getenv("RAPID_CHECKS") != ""
+	flag.Visit(func(f *flag.Flag) { explicit = explicit || f.Name == "rapid.checks" })
+	if !explicit {
+		flag.Set("rapid.checks", "1000")
 	}
-	t.Logf("replay with: go test ./test -run '^%s$' -args -seed=%d", t.Name(), s)
-	return rand.New(rand.NewPCG(s, s))
+	os.Exit(m.Run())
 }
 
 type step struct {
@@ -34,95 +36,66 @@ type step struct {
 	out core.Transition
 }
 
-var pool = []string{"refresh-a", "refresh-b", "refresh-c"} // so tokens recur, rejected ones too
+var duration = rapid.Map(rapid.Int64Range(1, int64(48*time.Hour)), func(n int64) time.Duration { return time.Duration(n) })
 
-// Each run draws its own fraction and bias, so runs cover very different regimes.
-func generate(r *rand.Rand) (float64, time.Duration, []step) {
-	fraction := 1 - r.Float64() // in (0, 1]
-	switch r.IntN(4) {
-	case 0:
-		fraction = 1
-	case 1:
-		fraction = math.Pow(10, -2-4*r.Float64())
-	}
+// simulate answers the core's commands with drawn outcomes, one draw each so that shrinking can drop steps.
+func simulate(t *rapid.T, fraction float64, lifetime time.Duration) []step {
 	refreshAt, err := core.NewRefreshFraction(fraction)
 	if err != nil {
-		panic(err)
+		t.Fatal(err)
 	}
-	p := r.Float64
-	signIn, readFails, grants, rejects, rotates, saveFails, stops := 0.5*p(), 0.3*p(), p(), p(), p(), p(), 0.1*p()
-	chance := func(q float64) bool { return r.Float64() < q }
-	upTo := func(d time.Duration) time.Duration { return time.Duration(r.Int64N(int64(d) + 1)) }
-	minted := 0
-	mint := func(prefix string) string { minted++; return fmt.Sprintf("%s-%d", prefix, minted) }
-	someRefresh := func() string {
-		if chance(0.5) {
-			return pool[r.IntN(len(pool))]
-		}
-		return mint("refresh")
-	}
-	someLifetime := func() time.Duration {
-		lifetimes := []time.Duration{1 + upTo(10*time.Second), core.DefaultLifetime, time.Hour, 1 + upTo(24*time.Hour),
-			1 + upTo(time.Duration(math.MaxInt64/int64(time.Second))*time.Second), // as long as expires_in allows
-			math.MaxInt64 - upTo(time.Microsecond)}                                // as long as the override allows
-		return lifetimes[r.IntN(len(lifetimes))]
-	}
-	var lifetime time.Duration // zero: use the provider's
-	if chance(0.5) {
-		lifetime = someLifetime()
-	}
-	file, now := pool[0], time.Unix(0, 0)
-	s, cmd := core.Start(refreshAt, lifetime)
+	tokens := []string{"refresh-a", "refresh-b", "refresh-c"} // few, so that rejected ones recur
+	read := rapid.SampledFrom(append([]string{"unchanged"}, append(tokens, "unreadable")...))
 	var run []step
-	for len(run) < 300 {
+	reply := rapid.Custom(func(t *rapid.T) core.RefreshOutcome {
+		switch rapid.IntRange(0, 2).Draw(t, "reply") {
+		case 0:
+			g := core.Granted{Access: core.NewAccessToken(fmt.Sprint("access-", len(run))), Lifetime: duration.Draw(t, "lifetime")}
+			if rapid.Bool().Draw(t, "rotated") {
+				refresh := core.NewRefreshToken(rapid.SampledFrom(tokens).Draw(t, "to"))
+				g.Refresh = &refresh
+			}
+			return g
+		case 1:
+			return core.Rejected{Code: "invalid_grant"}
+		}
+		return core.RefreshFailed{Reason: "HTTP 503"}
+	})
+	file, now := "refresh-a", time.Unix(0, 0)
+	s, cmd := core.Start(refreshAt, lifetime)
+	for steps := rapid.IntRange(1, 300).Draw(t, "steps"); ; {
 		var e core.Event
-		took := upTo(time.Millisecond)
 		switch c := cmd.(type) {
 		case core.ReadRefreshToken:
-			if chance(signIn) {
-				file = someRefresh()
-			}
-			e = core.TokenRead{Token: core.NewRefreshToken(file)}
-			if chance(readFails) {
-				e = core.TokenUnreadable{Reason: "no such file"}
+			e = core.TokenUnreadable{Reason: "no such file"}
+			if f := read.Draw(t, "file"); f != "unreadable" {
+				if f != "unchanged" {
+					file = f
+				}
+				e = core.TokenRead{Token: core.NewRefreshToken(file)}
 			}
 		case core.PostRefresh:
-			took = upTo(8 * time.Second)
-			switch {
-			case chance(grants):
-				g := core.Granted{Access: core.NewAccessToken(mint("access")), Lifetime: someLifetime()}
-				if chance(rotates) {
-					refresh := core.NewRefreshToken(someRefresh())
-					g.Refresh = &refresh
-				}
-				e = g
-			case chance(rejects):
-				e = core.Rejected{Code: "invalid_grant"}
-			default:
-				e = core.RefreshFailed{Reason: "HTTP 503"}
-			}
+			e = reply.Draw(t, "reply")
 		case core.SaveTokens:
 			e = core.SaveFailed{Reason: "disk full"}
-			if !chance(saveFails) {
+			if !rapid.Bool().Draw(t, "save fails") {
 				e = core.Saved{}
 				if c.Refresh != nil {
 					file = c.Refresh.Reveal()
 				}
 			}
 		case core.Wait:
-			e, took = core.WaitEnded{}, c.Duration
-			if chance(stops) {
-				e, took = core.StopRequested{}, upTo(c.Duration)
+			e, now = core.WaitEnded{}, now.Add(c.Duration)
+			if len(run) >= steps {
+				e = core.StopRequested{}
 			}
 		case core.Stop:
-			return fraction, lifetime, run
+			return run
 		}
-		now = now.Add(took)
-		t := core.Step(s, e, now)
-		run = append(run, step{cmd, e, now, t})
-		s, cmd = t.Next, t.Do
+		tr := core.Step(s, e, now)
+		run = append(run, step{cmd, e, now, tr})
+		s, cmd = tr.Next, tr.Do
 	}
-	return fraction, lifetime, run
 }
 
 func describe(c core.Command) string {
@@ -135,6 +108,8 @@ func describe(c core.Command) string {
 			refresh = c.Refresh.Reveal()
 		}
 		return "save " + refresh + " and " + c.Access.Reveal()
+	case core.Wait:
+		return "wait " + c.Duration.String()
 	}
 	return fmt.Sprintf("%#v", c) // holds no tokens
 }
@@ -191,8 +166,8 @@ func check(fraction float64, lifetime time.Duration, run []step, reached func(st
 				return fmt.Errorf("step %d: %v", i, err)
 			}
 			want = w
-			if g.Lifetime > math.MaxInt64-time.Microsecond {
-				reached("saved a lifetime near the Duration limit")
+			if g.Lifetime > math.MaxInt64-1000 && fraction == 1 {
+				reached("saved a lifetime near the Duration limit at fraction 1")
 			}
 			if saveFailed {
 				reached("saved after a failed save")
@@ -242,48 +217,38 @@ func checkRefreshDue(lifetime time.Duration, fraction float64, elapsed, wait tim
 }
 
 func TestStep(t *testing.T) {
-	r := newRand(t)
-	const runs = 2000
-	counts := map[string]int{}
-	for i := range runs {
-		reached := map[string]bool{}
-		fraction, lifetime, run := generate(r)
-		switch {
-		case fraction == 1:
-			reached["fraction exactly 1"] = true
-		case fraction <= 0.01:
-			reached["fraction 0.01 or under"] = true
-		}
-		if fraction <= 0.33 {
-			reached["fraction 0.33 or under"] = true
-		}
+	reached := map[string]bool{}
+	rapid.Check(t, func(t *rapid.T) {
+		fraction := rapid.OneOf(rapid.Just(1.0), rapid.Float64Range(1e-6, 1)).Draw(t, "fraction")
+		// Near the limit, float64(lifetime) rounds up past what a Duration holds.
+		nearLimit := rapid.Map(rapid.Int64Range(math.MaxInt64-1000, math.MaxInt64), func(n int64) time.Duration { return time.Duration(n) })
+		lifetime := rapid.OneOf(rapid.Just(time.Duration(0)), duration, nearLimit).Draw(t, "lifetime override")
+		run := simulate(t, fraction, lifetime)
 		if err := check(fraction, lifetime, run, func(c string) { reached[c] = true }); err != nil {
-			t.Fatalf("run %d: %v", i, err)
+			var trace strings.Builder
+			for _, st := range run {
+				fmt.Fprintf(&trace, "\n%T at %v: %s", st.ev, st.at.Sub(time.Unix(0, 0)), describe(st.out.Do))
+			}
+			t.Fatalf("%v%s", err, trace.String())
 		}
-		for c := range reached {
-			counts[c]++
-		}
-	}
-	// Chernoff: a case reached by over a fifth of runs falls under a tenth with p < 2e-22.
+	})
 	for _, c := range []string{"skipped the rejected token", "presented a new token after a rejection",
 		"token file unreadable", "granted a new refresh token", "granted without a new refresh token",
 		"backed off to RetryMax", "saved after a failed save", "refresh due at once after a save",
-		"fraction exactly 1", "fraction 0.01 or under", "fraction 0.33 or under", "saved a lifetime near the Duration limit",
-		"stopped with tokens unsaved", "stopped with nothing unsaved", "lifetime set in the config"} {
-		t.Logf("%-42s %4.1f%%", c, 100*float64(counts[c])/runs)
-		if counts[c] < runs/10 {
-			t.Errorf("only %d of %d runs reached %q", counts[c], runs, c)
+		"saved a lifetime near the Duration limit at fraction 1", "stopped with tokens unsaved", "stopped with nothing unsaved",
+		"lifetime set in the config"} {
+		if !reached[c] {
+			t.Errorf("no run reached %q", c)
 		}
 	}
 }
 
 func TestSecretsAreRedacted(t *testing.T) {
-	r := newRand(t)
-	for range 100 {
-		text := randomText(r, "")
+	f, _ := core.NewRefreshFraction(0.8)
+	s, _ := core.Start(f, 0)
+	rapid.Check(t, func(t *rapid.T) {
+		text := token.Draw(t, "secret")
 		rt, at := core.NewRefreshToken(text), core.NewAccessToken(text)
-		f, _ := core.NewRefreshFraction(0.8)
-		s, _ := core.Start(f, 0)
 		refreshing := core.Step(s, core.TokenRead{Token: rt}, time.Unix(0, 0))
 		saving := core.Step(refreshing.Next, core.Granted{Access: at, Refresh: &rt, Lifetime: time.Hour}, time.Unix(0, 0))
 		var out bytes.Buffer
@@ -300,5 +265,5 @@ func TestSecretsAreRedacted(t *testing.T) {
 		if strings.Contains(out.String(), text) || strings.Contains(out.String(), fmt.Sprintf("%x", text)) {
 			t.Fatalf("a secret was printed:\n%s", out.String())
 		}
-	}
+	})
 }

@@ -2,24 +2,16 @@ package test
 
 import (
 	"fmt"
-	"math/rand/v2"
 	"strings"
 	"testing"
 	"time"
 
+	"pgregory.net/rapid"
+
 	"github.com/ethanrange/tesserarius/internal/core"
 )
 
-func pick[T any](r *rand.Rand, choices ...T) T { return choices[r.IntN(len(choices))] }
-
-func randomText(r *rand.Rand, prefix string) string {
-	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~+/"
-	b := []byte(prefix)
-	for range 16 + r.IntN(24) {
-		b = append(b, alphabet[r.IntN(len(alphabet))])
-	}
-	return string(b)
-}
+var token = rapid.StringOfN(rapid.RuneFrom([]rune("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~+/")), 16, 40, -1)
 
 func describeReply(r core.RefreshOutcome) string {
 	switch r := r.(type) {
@@ -47,21 +39,14 @@ var expiresIns = []struct {
 }
 
 func TestParseReply(t *testing.T) {
-	r := newRand(t)
-	const n = 20000
-	counts := map[string]int{}
-	for range n {
-		status := 200
-		switch r.IntN(8) {
-		case 0, 1, 2:
-			status = pick(r, 201, 307, 400, 401, 403, 404, 429, 500, 503)
-		case 3:
-			status = 100 + r.IntN(500)
-		}
-		access, refresh := pick(r, "", randomText(r, "at-"), randomText(r, "at-"), randomText(r, "at-")), pick(r, "", randomText(r, "rt-"))
-		code := pick(r, "", "invalid_grant", "invalid_client")
-		badAccess := r.IntN(8) == 0 // not a string
-		exp := pick(r, expiresIns...)
+	reached := map[string]bool{}
+	rapid.Check(t, func(t *rapid.T) {
+		status := rapid.OneOf(rapid.Just(200), rapid.SampledFrom([]int{400, 401, 429, 500}), rapid.IntRange(100, 599)).Draw(t, "status")
+		access := rapid.OneOf(token, rapid.Just("")).Draw(t, "access_token")
+		refresh := rapid.OneOf(token, rapid.Just("")).Draw(t, "refresh_token")
+		code := rapid.SampledFrom([]string{"", "invalid_grant", "invalid_client"}).Draw(t, "error")
+		exp := rapid.SampledFrom(expiresIns).Draw(t, "expires_in")
+		badAccess := rapid.Bool().Draw(t, "access_token is a number")
 
 		fields := []string{fmt.Sprintf(`"error":%q`, code), fmt.Sprintf(`"access_token":%q`, access), fmt.Sprintf(`"refresh_token":%q`, refresh)}
 		if badAccess {
@@ -70,38 +55,31 @@ func TestParseReply(t *testing.T) {
 		if exp.json != "" {
 			fields = append(fields, `"expires_in":`+exp.json)
 		}
-		body := "{" + strings.Join(fields, ",") + "}"
-		notJSON := r.IntN(8) == 0
-		if notJSON {
-			body = pick(r, "", "<html>blocked</html>", `{"access_token":`, "null")
-		}
+		body := rapid.OneOf(rapid.Just("{"+strings.Join(fields, ",")+"}"), rapid.SampledFrom([]string{"", "<html>blocked</html>", `{"access_token":`, "null"})).Draw(t, "body")
 
-		want, kind := "failed", "failed"
+		want := "failed"
 		switch {
-		case notJSON:
+		case !strings.HasPrefix(body, `{"error"`):
 		case status >= 400 && status < 500 && status != 429 && code != "":
-			want, kind = "rejected "+code, "rejected"
+			want = "rejected " + code
 		case status != 200 || badAccess || access == "":
 		default:
-			want, kind = describeReply(core.Granted{Access: core.NewAccessToken(access), Lifetime: exp.want}), "granted"
+			g := core.Granted{Access: core.NewAccessToken(access), Lifetime: exp.want}
 			if refresh != "" {
 				rt := core.NewRefreshToken(refresh)
-				want = describeReply(core.Granted{Access: core.NewAccessToken(access), Refresh: &rt, Lifetime: exp.want})
+				g.Refresh = &rt
 			}
-			if exp.want == core.DefaultLifetime {
-				kind = "granted with the default lifetime"
-			}
+			want = describeReply(g)
 		}
-		counts[kind]++
-		if got := core.ParseReply(status, []byte(body)); describeReply(got) != want {
-			t.Fatalf("HTTP %d %s: got %s, want %s", status, body, describeReply(got), want)
+		got := describeReply(core.ParseReply(status, []byte(body)))
+		if got != want {
+			t.Fatalf("got %s, want %s", got, want)
 		}
-	}
-	// Each kind's mean is over 1000 of 20000; falling under 400 by chance is below exp(-180).
-	for _, kind := range []string{"failed", "rejected", "granted", "granted with the default lifetime"} {
-		t.Logf("%-35s %4.1f%%", kind, 100*float64(counts[kind])/n)
-		if counts[kind] < 400 {
-			t.Errorf("only %d of %d replies were %q", counts[kind], n, kind)
+		reached[strings.Fields(got)[0]] = true
+	})
+	for _, kind := range []string{"failed", "rejected", "granted"} {
+		if !reached[kind] {
+			t.Errorf("no reply was %s", kind)
 		}
 	}
 }

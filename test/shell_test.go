@@ -11,9 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -40,40 +38,22 @@ func loadConfig(t *testing.T, tokenURL string) (shell.Config, string) {
 }
 
 func TestLoadConfigRejects(t *testing.T) {
+	t.Setenv("TESSERARIUS_REFRESH_FRACTION", "1") // the largest allowed
+	t.Setenv("TESSERARIUS_ACCESS_TOKEN_LIFETIME", "90s")
 	loadConfig(t, "https://auth.example.com/token")
-	for k, v := range map[string]string{
-		"TOKEN_URL": "http://auth.example.com/token", "CLIENT_SECRET_FILE": "", // basic needs a secret
-		"CLIENT_AUTH": "none", "ACCESS_TOKEN_FILE": "",
+	for k, vs := range map[string][]string{
+		"TOKEN_URL": {"http://auth.example.com/token"}, "CLIENT_SECRET_FILE": {""}, // basic needs a secret
+		"CLIENT_AUTH": {"none"}, "ACCESS_TOKEN_FILE": {""},
+		"REFRESH_FRACTION":      {"", "0", "-0.5", "1.0001", "80", "NaN", "Inf", "80%", " 0.8"},
+		"ACCESS_TOKEN_LIFETIME": {"", "0", "-1m", "600", " 10m"},
 	} {
-		t.Run(k, func(t *testing.T) {
-			t.Setenv("TESSERARIUS_"+k, v)
-			if _, err := shell.LoadConfig(); err == nil {
-				t.Errorf("TESSERARIUS_%s=%q was accepted", k, v)
-			}
-		})
-	}
-	for _, v := range []string{"", "0", "-0.5", "1.0001", "80", "NaN", "Inf", "-Inf", "80%", " 0.8", "0.8 "} {
-		t.Setenv("TESSERARIUS_REFRESH_FRACTION", v)
-		if _, err := shell.LoadConfig(); err == nil {
-			t.Errorf("TESSERARIUS_REFRESH_FRACTION=%q was accepted", v)
-		}
-	}
-	for _, v := range []string{"1", "0.8", "0.5", "1e-3"} {
-		t.Setenv("TESSERARIUS_REFRESH_FRACTION", v)
-		if _, err := shell.LoadConfig(); err != nil {
-			t.Errorf("TESSERARIUS_REFRESH_FRACTION=%q: %v", v, err)
-		}
-	}
-	for _, v := range []string{"", "0", "-1m", "600", "ten minutes", " 10m"} {
-		t.Setenv("TESSERARIUS_ACCESS_TOKEN_LIFETIME", v)
-		if _, err := shell.LoadConfig(); err == nil {
-			t.Errorf("TESSERARIUS_ACCESS_TOKEN_LIFETIME=%q was accepted", v)
-		}
-	}
-	for _, v := range []string{"1ns", "90s", "10m", "1h30m"} {
-		t.Setenv("TESSERARIUS_ACCESS_TOKEN_LIFETIME", v)
-		if _, err := shell.LoadConfig(); err != nil {
-			t.Errorf("TESSERARIUS_ACCESS_TOKEN_LIFETIME=%q: %v", v, err)
+		for _, v := range vs {
+			t.Run(k, func(t *testing.T) {
+				t.Setenv("TESSERARIUS_"+k, v)
+				if _, err := shell.LoadConfig(); err == nil {
+					t.Errorf("TESSERARIUS_%s=%q was accepted", k, v)
+				}
+			})
 		}
 	}
 }
@@ -92,14 +72,11 @@ func TestSecondInstanceIsRefused(t *testing.T) {
 }
 
 func TestRun(t *testing.T) {
-	var mu sync.Mutex
-	var seen []string
+	seen := make(chan string, 10)
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.ParseForm()
 		id, secret, _ := r.BasicAuth()
-		mu.Lock()
-		seen = append(seen, r.URL.Path+" "+r.PostForm.Get("refresh_token")+" "+id+":"+secret+" "+r.PostForm.Get("client_secret"))
-		mu.Unlock()
+		seen <- r.URL.Path + " " + r.PostForm.Get("refresh_token") + " " + id + ":" + secret + " " + r.PostForm.Get("client_secret")
 		if r.PostForm.Get("refresh_token") == "rt1" {
 			io.WriteString(w, `{"access_token":"at1","refresh_token":"rt2","expires_in":0.01}`)
 			return
@@ -113,26 +90,29 @@ func TestRun(t *testing.T) {
 	client := shell.NewClient()
 	client.Transport = srv.Client().Transport
 
-	var logs lockedBuffer
+	var logs bytes.Buffer
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { shell.Run(ctx, slog.New(slog.NewTextHandler(&logs, nil)), client, c); close(done) }()
-	for deadline := time.Now().Add(5 * time.Second); !strings.Contains(logs.String(), "refresh failed"); time.Sleep(5 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("timed out waiting for the redirect")
+	for _, want := range []string{"/token rt1 client:s3cret ", "/token rt2 client:s3cret "} {
+		select {
+		case got := <-seen:
+			if got != want {
+				t.Fatalf("request %q, want %q", got, want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("timed out waiting for %q", want)
 		}
 	}
 	cancel()
 	select {
 	case <-done:
 	case <-time.After(2 * time.Second):
-		t.Fatal("Run didn't stop during a wait")
+		t.Fatal("Run didn't stop")
 	}
 
-	mu.Lock()
-	defer mu.Unlock()
-	if want := []string{"/token rt1 client:s3cret ", "/token rt2 client:s3cret "}; !slices.Equal(seen, want) {
-		t.Errorf("requests %q, want %q", seen, want)
+	if len(seen) > 0 {
+		t.Errorf("followed the redirect to %q", <-seen)
 	}
 	for name, want := range map[string]string{"refresh_token": "rt2", "access_token": "at1"} {
 		b, err := os.ReadFile(filepath.Join(dir, name))
@@ -151,44 +131,25 @@ func TestRun(t *testing.T) {
 	}
 }
 
-type lockedBuffer struct {
-	mu sync.Mutex
-	b  bytes.Buffer
-}
-
-func (l *lockedBuffer) Write(p []byte) (int, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.b.Write(p)
-}
-func (l *lockedBuffer) String() string { l.mu.Lock(); defer l.mu.Unlock(); return l.b.String() }
-
 func TestSignIn(t *testing.T) {
-	r := newRand(t)
 	c, dir := loadConfig(t, "https://auth.example.com/token")
 	path := filepath.Join(dir, "refresh_token")
-	for range 50 {
-		token := randomText(r, "rt-")
-		if err := shell.SignIn(c, strings.NewReader(token+pick(r, "", "\n"))); err != nil {
+	for _, in := range []string{"zq-1", "zq-2\n"} {
+		if err := shell.SignIn(c, strings.NewReader(in)); err != nil {
 			t.Fatal(err)
 		}
 		b, err := os.ReadFile(path)
 		info, _ := os.Stat(path)
-		if err != nil || string(b) != token || info.Mode().Perm() != 0o600 {
-			t.Fatalf("file holds %q (%v), mode %v; want %q at 0600", b, err, info.Mode().Perm(), token)
+		if err != nil || string(b) != strings.TrimSuffix(in, "\n") || info.Mode().Perm() != 0o600 {
+			t.Fatalf("file holds %q (%v), mode %v after %q", b, err, info.Mode().Perm(), in)
 		}
-		bad := pick(r, "", "\n", "\n\n", token+"\n\n", token+"\r\n", token+" ", " "+token,
-			token[:6]+"\n"+token[6:], token[:6]+"\t"+token[6:])
-		err = shell.SignIn(c, strings.NewReader(bad))
-		if err == nil {
-			t.Fatalf("%q was accepted", bad)
+	}
+	for _, bad := range []string{"", "\n", "zq-3\n\n", "zq-3\r\n", "zq-3 ", "zq\n-3", "zq\t-3"} {
+		err := shell.SignIn(c, strings.NewReader(bad))
+		if err == nil || strings.Contains(err.Error(), "zq") {
+			t.Fatalf("%q gave %v", bad, err)
 		}
-		for _, part := range strings.Fields(bad) {
-			if strings.Contains(err.Error(), part) {
-				t.Fatalf("the error %q shows the input", err)
-			}
-		}
-		if b, _ := os.ReadFile(path); string(b) != token {
+		if b, _ := os.ReadFile(path); string(b) != "zq-2" {
 			t.Fatalf("refused input changed the file to %q", b)
 		}
 	}

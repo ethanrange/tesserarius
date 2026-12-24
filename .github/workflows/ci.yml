@@ -25,8 +25,8 @@ jobs:
         run: go vet ./...
       - name: go test
         run: go test -race ./...
-      - name: No third-party modules
-        run: test "$(go list -m all)" = "github.com/ethanrange/tesserarius"
+      - name: No third-party packages in the binary
+        run: test -z "$(go list -deps -f '{{if not .Standard}}{{.ImportPath}}{{end}}' ./cmd/tesserarius | grep -v '^github.com/ethanrange/tesserarius/')"
       - name: docker build
         run: docker build -t tesserarius:ci .
       - name: sign-in into a new named volume
