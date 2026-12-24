@@ -56,13 +56,14 @@ func LoadConfig() (Config, error) {
 	if id == "" || c.refreshTokenFile == "" || c.accessTokenFile == "" {
 		return Config{}, errors.New("TESSERARIUS_CLIENT_ID, TESSERARIUS_REFRESH_TOKEN_FILE and TESSERARIUS_ACCESS_TOKEN_FILE are required")
 	}
-	secret := core.None[core.ClientSecret]()
+	var secret *core.ClientSecret // nil for a public client
 	if path := os.Getenv("TESSERARIUS_CLIENT_SECRET_FILE"); path != "" {
 		text, err := readSecretFile(path)
 		if err != nil {
 			return Config{}, err
 		}
-		secret = core.Some(core.NewClientSecret(text))
+		s := core.NewClientSecret(text)
+		secret = &s
 	}
 	percent := "80"
 	if v, ok := os.LookupEnv("TESSERARIUS_REFRESH_PERCENT"); ok {
@@ -75,14 +76,13 @@ func LoadConfig() (Config, error) {
 	if err != nil {
 		return Config{}, errors.New("TESSERARIUS_REFRESH_PERCENT must be a whole number from 1 to 99")
 	}
-	s, hasSecret := secret.Get()
 	switch method := os.Getenv("TESSERARIUS_CLIENT_AUTH"); {
-	case (method == "" || method == "post") && !hasSecret:
+	case (method == "" || method == "post") && secret == nil:
 		c.auth = publicClient{id}
 	case method == "" || method == "post":
-		c.auth = postSecret{id, s}
-	case method == "basic" && hasSecret:
-		c.auth = basicSecret{id, s}
+		c.auth = postSecret{id, *secret}
+	case method == "basic" && secret != nil:
+		c.auth = basicSecret{id, *secret}
 	case method == "basic":
 		return Config{}, errors.New("TESSERARIUS_CLIENT_AUTH=basic needs TESSERARIUS_CLIENT_SECRET_FILE")
 	default:

@@ -45,8 +45,8 @@ func (r RefreshPercent) of(d time.Duration) time.Duration {
 type State struct {
 	refreshAt    RefreshPercent
 	phase        phase
-	retry        time.Duration        // the wait after the next failure
-	lastRejected Option[RefreshToken] // until new tokens are saved
+	retry        time.Duration // the wait after the next failure
+	lastRejected *RefreshToken // nil, or the token last rejected, until new tokens are saved
 }
 
 // phase is which command's result the core is waiting for.
@@ -95,8 +95,8 @@ type Reply interface {
 type (
 	Granted struct {
 		Access   AccessToken
-		Refresh  Option[RefreshToken] // none if the provider kept the old one
-		Lifetime time.Duration        // always positive
+		Refresh  *RefreshToken // nil if the provider kept the old one
+		Lifetime time.Duration // always positive
 	}
 	Rejected      struct{ Code, Description string } // the provider refused the refresh token
 	RefreshFailed struct{ Reason string }            // anything else; worth retrying
@@ -122,7 +122,7 @@ type (
 	ReadRefreshToken struct{}
 	PostRefresh      struct{ Token RefreshToken }
 	SaveTokens       struct { // the refresh token, if any, first
-		Refresh Option[RefreshToken]
+		Refresh *RefreshToken // nil if there is no new one
 		Access  AccessToken
 	}
 	Wait struct{ Duration time.Duration }
@@ -161,7 +161,7 @@ func Step(s State, e Event, now time.Time) Transition {
 	case reading:
 		switch e := e.(type) {
 		case TokenRead:
-			if dead, ok := s.lastRejected.Get(); ok && dead.Reveal() == e.Token.Reveal() {
+			if s.lastRejected != nil && s.lastRejected.Reveal() == e.Token.Reveal() {
 				return Transition{Next: s.in(waitingToRead{}), Do: Wait{Recheck}} // wait for a new sign-in
 			}
 			return Transition{Next: s.in(refreshing{e.Token}), Do: PostRefresh{e.Token}}
@@ -177,7 +177,7 @@ func Step(s State, e Event, now time.Time) Transition {
 			return Transition{Next: s.in(saving{tokens}), Do: tokens.save()}
 		case Rejected:
 			return Transition{
-				Next: State{refreshAt: s.refreshAt, phase: waitingToRead{}, retry: s.retry, lastRejected: Some(p.token)},
+				Next: State{refreshAt: s.refreshAt, phase: waitingToRead{}, retry: s.retry, lastRejected: &p.token},
 				Log: logs(slog.LevelError, "sign in again: the provider rejected the refresh token",
 					slog.String("error", e.Code), slog.String("description", e.Description)),
 				Do: Wait{Recheck},

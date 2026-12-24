@@ -126,8 +126,8 @@ func readSecretFile(path string) (string, error) {
 
 // save writes the new refresh token, if there is one, and only then the access token.
 func save(c Config, cmd core.SaveTokens) core.Event {
-	if refresh, ok := cmd.Refresh.Get(); ok {
-		if err := writeFileAtomic(c.refreshTokenFile, refresh.Reveal()); err != nil {
+	if cmd.Refresh != nil {
+		if err := writeFileAtomic(c.refreshTokenFile, cmd.Refresh.Reveal()); err != nil {
 			return core.SaveFailed{Reason: err.Error()}
 		}
 	}

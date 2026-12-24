@@ -81,7 +81,8 @@ func generate(r *rand.Rand) (int, []step) {
 					1 + upTo(time.Duration(math.MaxInt64/int64(time.Second))*time.Second)} // as long as parseLifetime allows
 				g := core.Granted{Access: core.NewAccessToken(mint("access")), Lifetime: lifetimes[r.IntN(len(lifetimes))]}
 				if chance(rotates) {
-					g.Refresh = core.Some(core.NewRefreshToken(someRefresh()))
+					refresh := core.NewRefreshToken(someRefresh())
+					g.Refresh = &refresh
 				}
 				e = g
 			case chance(rejects):
@@ -93,8 +94,8 @@ func generate(r *rand.Rand) (int, []step) {
 			e = core.SaveFailed{Reason: "disk full"}
 			if !chance(saveFails) {
 				e = core.Saved{}
-				if t, ok := c.Refresh.Get(); ok {
-					file = t.Reveal()
+				if c.Refresh != nil {
+					file = c.Refresh.Reveal()
 				}
 			}
 		case core.Wait:
@@ -120,8 +121,8 @@ func describe(c core.Command) string {
 		return "refresh with " + c.Token.Reveal()
 	case core.SaveTokens:
 		refresh := "no refresh token"
-		if t, ok := c.Refresh.Get(); ok {
-			refresh = t.Reveal()
+		if c.Refresh != nil {
+			refresh = c.Refresh.Reveal()
 		}
 		return "save " + refresh + " and " + c.Access.Reveal()
 	}
@@ -131,7 +132,7 @@ func describe(c core.Command) string {
 // check works out, from a run's history alone, the command the guarantees require after each
 // event, and returns the first step where the core's differs. It reports the cases it sees.
 func check(percent int, run []step, reached func(string)) error {
-	var unsaved core.Option[core.Granted]
+	var unsaved *core.Granted // nil when nothing is unsaved
 	var grantedAt time.Time
 	dead := ""          // the token last rejected since the last save
 	failures := 0       // since the last save
@@ -154,8 +155,8 @@ func check(percent int, run []step, reached func(string)) error {
 			want, dead = core.Wait{Duration: core.Recheck}, st.cmd.(core.PostRefresh).Token.Reveal()
 		case core.Granted: // save at once, the refresh token together with the access token
 			want = core.SaveTokens{Refresh: e.Refresh, Access: e.Access}
-			unsaved, grantedAt, saveFailed = core.Some(e), st.at, false
-			if _, ok := e.Refresh.Get(); ok {
+			unsaved, grantedAt, saveFailed = &e, st.at, false
+			if e.Refresh != nil {
 				reached("granted a new refresh token")
 			} else {
 				reached("granted without a new refresh token")
@@ -168,7 +169,7 @@ func check(percent int, run []step, reached func(string)) error {
 				reached("backed off to RetryMax")
 			}
 		case core.Saved: // refresh at the percentage of the lifetime, counted from the grant
-			g, _ := unsaved.Get()
+			g := unsaved
 			product := new(big.Int).Mul(big.NewInt(int64(g.Lifetime)), big.NewInt(int64(percent)))
 			want = core.Wait{Duration: max(grantedAt.Add(time.Duration(product.Quo(product, big.NewInt(100)).Int64())).Sub(st.at), 0)}
 			if g.Lifetime > math.MaxInt64/99 {
@@ -180,15 +181,15 @@ func check(percent int, run []step, reached func(string)) error {
 			if want == core.Command(core.Wait{}) {
 				reached("refresh due at once after a save")
 			}
-			unsaved, dead, failures = core.None[core.Granted](), "", 0
+			unsaved, dead, failures = nil, "", 0
 		case core.WaitEnded: // never refresh while tokens are unsaved: save them again
 			want = core.ReadRefreshToken{}
-			if g, ok := unsaved.Get(); ok {
-				want = core.SaveTokens{Refresh: g.Refresh, Access: g.Access}
+			if unsaved != nil {
+				want = core.SaveTokens{Refresh: unsaved.Refresh, Access: unsaved.Access}
 			}
 		case core.StopRequested: // stop, saying so if new tokens are lost
 			want = core.Stop{}
-			_, lost := unsaved.Get()
+			lost := unsaved != nil
 			warned := len(st.out.Log) == 1 && strings.Contains(st.out.Log[0].Msg, "couldn't be saved")
 			if lost != warned {
 				return fmt.Errorf("step %d stops with tokens unsaved %v, logging %v", i, lost, st.out.Log)
@@ -249,10 +250,10 @@ func TestSecretsAreRedacted(t *testing.T) {
 		eighty, _ := core.NewRefreshPercent(80)
 		s, _ := core.Start(eighty)
 		refreshing := core.Step(s, core.TokenRead{Token: rt}, time.Unix(0, 0))
-		saving := core.Step(refreshing.Next, core.Granted{Access: at, Refresh: core.Some(rt), Lifetime: time.Hour}, time.Unix(0, 0))
+		saving := core.Step(refreshing.Next, core.Granted{Access: at, Refresh: &rt, Lifetime: time.Hour}, time.Unix(0, 0))
 		var out bytes.Buffer
 		text1, json1 := slog.New(slog.NewTextHandler(&out, nil)), slog.New(slog.NewJSONHandler(&out, nil))
-		for _, v := range []any{rt, at, core.NewClientSecret(text), &rt, core.Some(rt), refreshing, saving} {
+		for _, v := range []any{rt, at, core.NewClientSecret(text), &rt, refreshing, saving} {
 			for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q", "%x", "%d"} {
 				fmt.Fprintf(&out, verb, v)
 			}

@@ -26,8 +26,8 @@ func describeReply(r core.Reply) string {
 	switch r := r.(type) {
 	case core.Granted:
 		refresh := ""
-		if t, ok := r.Refresh.Get(); ok {
-			refresh = t.Reveal()
+		if r.Refresh != nil {
+			refresh = r.Refresh.Reveal()
 		}
 		return fmt.Sprintf("granted %s %s %v", r.Access.Reveal(), refresh, r.Lifetime)
 	case core.Rejected:
@@ -87,7 +87,8 @@ func TestParseReply(t *testing.T) {
 		default:
 			want, kind = describeReply(core.Granted{Access: core.NewAccessToken(access), Lifetime: exp.want}), "granted"
 			if refresh != "" {
-				want = describeReply(core.Granted{Access: core.NewAccessToken(access), Refresh: core.Some(core.NewRefreshToken(refresh)), Lifetime: exp.want})
+				rt := core.NewRefreshToken(refresh)
+				want = describeReply(core.Granted{Access: core.NewAccessToken(access), Refresh: &rt, Lifetime: exp.want})
 			}
 			if exp.want == core.DefaultLifetime {
 				kind = "granted with the default lifetime"

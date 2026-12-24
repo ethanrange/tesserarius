@@ -9,16 +9,6 @@ import (
 	"time"
 )
 
-// Option is a value that may be absent. The zero value is None.
-type Option[T any] struct {
-	value T
-	ok    bool
-}
-
-func Some[T any](value T) Option[T] { return Option[T]{value: value, ok: true} }
-func None[T any]() Option[T]        { return Option[T]{} }
-func (o Option[T]) Get() (T, bool)  { return o.value, o.ok }
-
 // secret is text that prints as [redacted] under every fmt verb and in slog. The text is behind a
 // pointer, never written through, because fmt prints a struct's fields without calling their
 // methods: it then shows an address rather than the text.
@@ -75,7 +65,8 @@ func ParseReply(status int, body []byte) Reply {
 	}
 	g := Granted{Access: NewAccessToken(w.AccessToken), Lifetime: parseLifetime(w.ExpiresIn)}
 	if w.RefreshToken != "" {
-		g.Refresh = Some(NewRefreshToken(w.RefreshToken))
+		refresh := NewRefreshToken(w.RefreshToken)
+		g.Refresh = &refresh
 	}
 	return g
 }
