@@ -9,12 +9,14 @@ import (
 	"time"
 )
 
-// Use a pointer so fmt does not render the unredacted secret from an unexported field
-type secret struct{ text *string }
+type secret struct {
+	_    [0]func() // makes == a compile error; use Equal
+	text *string   // a pointer so fmt does not render the unredacted secret from an unexported field
+}
 
 const Redacted = "[redacted]"
 
-func newSecret(text string) secret { return secret{&text} }
+func newSecret(text string) secret { return secret{text: &text} }
 
 func (s secret) Reveal() string { return *s.text }
 
@@ -32,6 +34,8 @@ type (
 func NewRefreshToken(text string) RefreshToken { return RefreshToken{newSecret(text)} }
 func NewAccessToken(text string) AccessToken   { return AccessToken{newSecret(text)} }
 func NewClientSecret(text string) ClientSecret { return ClientSecret{newSecret(text)} }
+
+func (t RefreshToken) Equal(o RefreshToken) bool { return t.Reveal() == o.Reveal() }
 
 type wireReply struct {
 	AccessToken      string   `json:"access_token"`
