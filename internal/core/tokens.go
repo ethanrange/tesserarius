@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// A pointer, because fmt prints struct fields without calling their methods.
+// Use a pointer so fmt does not render the unredacted secret
 type secret struct{ text *string }
 
 const Redacted = "[redacted]"
