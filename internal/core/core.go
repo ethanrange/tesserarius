@@ -152,7 +152,7 @@ func (Stop) isCommand()             {}
 type LogLine struct {
 	Level slog.Level
 	Msg   string
-	Attrs []slog.Attr
+	Args  []any // slog's alternating keys and values
 }
 
 type Transition struct {
@@ -184,7 +184,7 @@ func Step(s State, e Event, now time.Time) Transition {
 			return Transition{Next: s.withPhase(refreshing{e.Token}), Do: PostRefresh{e.Token}}
 		case TokenUnreadable:
 			return Transition{Next: s.withPhase(waitingToRead{}), Do: Wait{Recheck},
-				Log: logs(slog.LevelError, "failed to read the refresh token", slog.String("err", e.Reason))}
+				Log: logError("failed to read the refresh token", "err", e.Reason)}
 		}
 	case refreshing:
 		switch e := e.(type) {
@@ -199,23 +199,21 @@ func Step(s State, e Event, now time.Time) Transition {
 			return Transition{Next: s.withPhase(saving{tokens}), Do: tokens.save()}
 		case Rejected:
 			return Transition{Next: s.rejected(p.token), Do: Wait{Recheck},
-				Log: logs(slog.LevelError, "sign in again: the provider rejected the refresh token",
-					slog.String("error", e.Code), slog.String("description", e.Description))}
+				Log: logError("sign in again: the provider rejected the refresh token", "error", e.Code, "description", e.Description)}
 		case RefreshFailed:
 			return Transition{Next: s.failed(waitingToRead{}), Do: Wait{s.retry},
-				Log: logs(slog.LevelWarn, "refresh failed; retrying", slog.String("err", e.Reason), slog.Duration("in", s.retry))}
+				Log: logWarn("refresh failed; retrying", "err", e.Reason, "in", s.retry)}
 		}
 	case saving:
 		switch e := e.(type) {
 		case Saved:
 			untilRefresh := max(p.tokens.refreshAt.Sub(now), 0)
 			return Transition{Next: s.saved(), Do: Wait{untilRefresh},
-				Log: logs(slog.LevelInfo, "refreshed", slog.Duration("access_token_lifetime", p.tokens.Lifetime),
-					slog.Duration("next_refresh_in", untilRefresh.Round(time.Second)))}
+				Log: logInfo("refreshed", "access_token_lifetime", p.tokens.Lifetime, "next_refresh_in", untilRefresh.Round(time.Second))}
 		case SaveFailed:
 			// Retry the save: refreshing again would lose the new refresh token.
 			return Transition{Next: s.failed(waitingToSave{p.tokens}), Do: Wait{s.retry},
-				Log: logs(slog.LevelError, "failed to save the new tokens; retrying", slog.String("err", e.Reason), slog.Duration("in", s.retry))}
+				Log: logError("failed to save the new tokens; retrying", "err", e.Reason, "in", s.retry)}
 		}
 	case waitingToRead:
 		switch e.(type) {
@@ -230,7 +228,7 @@ func Step(s State, e Event, now time.Time) Transition {
 			return Transition{Next: s.withPhase(saving{p.tokens}), Do: p.tokens.save()}
 		case StopRequested:
 			return Transition{Next: s.withPhase(stopped{}), Do: Stop{},
-				Log: logs(slog.LevelError, "stopping with a new refresh token that could not be saved; sign in again")}
+				Log: logError("stopping with a new refresh token that could not be saved; sign in again")}
 		}
 	case stopped:
 	default:
@@ -260,6 +258,6 @@ func (s State) saved() State {
 
 func (u unsaved) save() Command { return SaveTokens{Refresh: u.Refresh, Access: u.Access} }
 
-func logs(level slog.Level, msg string, attrs ...slog.Attr) []LogLine {
-	return []LogLine{{Level: level, Msg: msg, Attrs: attrs}}
-}
+func logInfo(msg string, args ...any) []LogLine  { return []LogLine{{slog.LevelInfo, msg, args}} }
+func logWarn(msg string, args ...any) []LogLine  { return []LogLine{{slog.LevelWarn, msg, args}} }
+func logError(msg string, args ...any) []LogLine { return []LogLine{{slog.LevelError, msg, args}} }

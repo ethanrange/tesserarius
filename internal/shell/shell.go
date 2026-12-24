@@ -44,7 +44,7 @@ func Run(ctx context.Context, log *slog.Logger, client *http.Client, c Config) {
 		}
 		t := core.Step(s, e, time.Now())
 		for _, l := range t.Log {
-			log.LogAttrs(context.Background(), l.Level, l.Msg, l.Attrs...)
+			log.Log(context.Background(), l.Level, l.Msg, l.Args...)
 		}
 		s, cmd = t.Next, t.Do
 	}
