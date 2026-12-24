@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"strconv"
+	"time"
 
 	"github.com/ethanrange/tesserarius/internal/core"
 )
@@ -17,6 +18,7 @@ type Config struct {
 	auth             clientAuth
 	scope, resource  string
 	refreshAt        core.RefreshPercent
+	lifetime         time.Duration
 	refreshTokenFile string
 	accessTokenFile  string
 }
@@ -73,6 +75,11 @@ func LoadConfig() (Config, error) {
 	}
 	if err != nil {
 		return Config{}, errors.New("TESSERARIUS_REFRESH_PERCENT must be a whole number from 1 to 99")
+	}
+	if v, ok := os.LookupEnv("TESSERARIUS_ACCESS_TOKEN_LIFETIME"); ok {
+		if c.lifetime, err = time.ParseDuration(v); err != nil || c.lifetime <= 0 {
+			return Config{}, errors.New("TESSERARIUS_ACCESS_TOKEN_LIFETIME must be a positive duration, such as 10m")
+		}
 	}
 	switch method := os.Getenv("TESSERARIUS_CLIENT_AUTH"); {
 	case (method == "" || method == "post") && secret == nil:

@@ -1,4 +1,3 @@
-// Package core is a pure state machine: no IO, no clock.
 package core
 
 import (
@@ -31,6 +30,7 @@ func (r RefreshPercent) of(d time.Duration) time.Duration {
 
 type State struct {
 	refreshAt    RefreshPercent
+	lifetime     time.Duration // overrides expires_in, unless zero
 	phase        phase
 	retry        time.Duration // the wait after the next failure
 	lastRejected *RefreshToken // cleared when new tokens are saved
@@ -130,14 +130,15 @@ type Transition struct {
 	Do   Command
 }
 
-func Start(refreshAt RefreshPercent) (State, Command) {
-	return State{refreshAt: refreshAt, phase: reading{}, retry: RetryMin}, ReadRefreshToken{}
+func Start(refreshAt RefreshPercent, lifetime time.Duration) (State, Command) {
+	return State{refreshAt: refreshAt, lifetime: lifetime, phase: reading{}, retry: RetryMin}, ReadRefreshToken{}
 }
 
 // now is when e happened.
 func Step(s State, e Event, now time.Time) Transition {
 	assert(s.retry >= RetryMin && s.retry <= RetryMax, "retry out of range")
 	assert(s.refreshAt.p >= 1 && s.refreshAt.p <= 99, "refresh percentage out of range")
+	assert(s.lifetime >= 0, "negative lifetime")
 	switch p := s.phase.(type) {
 	case reading:
 		switch e := e.(type) {
@@ -153,12 +154,15 @@ func Step(s State, e Event, now time.Time) Transition {
 	case refreshing:
 		switch e := e.(type) {
 		case Granted:
+			if s.lifetime > 0 {
+				e.Lifetime = s.lifetime
+			}
 			assert(e.Lifetime > 0, "lifetime isn't positive")
 			tokens := unsaved{e, now.Add(s.refreshAt.of(e.Lifetime))}
 			return Transition{Next: s.in(saving{tokens}), Do: tokens.save()}
 		case Rejected:
 			return Transition{
-				Next: State{refreshAt: s.refreshAt, phase: waitingToRead{}, retry: s.retry, lastRejected: &p.token},
+				Next: State{refreshAt: s.refreshAt, lifetime: s.lifetime, phase: waitingToRead{}, retry: s.retry, lastRejected: &p.token},
 				Log: logs(slog.LevelError, "sign in again: the provider rejected the refresh token",
 					slog.String("error", e.Code), slog.String("description", e.Description)),
 				Do: Wait{Recheck},
@@ -172,7 +176,7 @@ func Step(s State, e Event, now time.Time) Transition {
 		case Saved:
 			untilRefresh := max(p.tokens.refreshAt.Sub(now), 0)
 			return Transition{
-				Next: State{refreshAt: s.refreshAt, phase: waitingToRead{}, retry: RetryMin},
+				Next: State{refreshAt: s.refreshAt, lifetime: s.lifetime, phase: waitingToRead{}, retry: RetryMin},
 				Log: logs(slog.LevelInfo, "refreshed", slog.Duration("access_token_lifetime", p.tokens.Lifetime),
 					slog.Duration("next_refresh_in", untilRefresh.Round(time.Second))),
 				Do: Wait{untilRefresh},
@@ -206,11 +210,11 @@ func Step(s State, e Event, now time.Time) Transition {
 }
 
 func (s State) in(p phase) State {
-	return State{refreshAt: s.refreshAt, phase: p, retry: s.retry, lastRejected: s.lastRejected}
+	return State{refreshAt: s.refreshAt, lifetime: s.lifetime, phase: p, retry: s.retry, lastRejected: s.lastRejected}
 }
 
 func (s State) failed(p phase) State {
-	return State{refreshAt: s.refreshAt, phase: p, retry: min(s.retry*2, RetryMax), lastRejected: s.lastRejected}
+	return State{refreshAt: s.refreshAt, lifetime: s.lifetime, phase: p, retry: min(s.retry*2, RetryMax), lastRejected: s.lastRejected}
 }
 
 func (u unsaved) save() Command { return SaveTokens{Refresh: u.Refresh, Access: u.Access} }

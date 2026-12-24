@@ -27,6 +27,7 @@ The following settings can be configured for Tesserarius:
 | `TESSERARIUS_SCOPE` | no | A `scope` to send with each refresh. |
 | `TESSERARIUS_RESOURCE` | no | A `resource` to send with each refresh (RFC 8707). |
 | `TESSERARIUS_REFRESH_PERCENT` | no | When to refresh, as a percentage of the access token's lifetime: a whole number from 1 to 99. The default is 80. |
+| `TESSERARIUS_ACCESS_TOKEN_LIFETIME` | no | How long access tokens last, such as `10m`, overriding the provider's `expires_in`. Use it if the provider's value is wrong. |
 | `TESSERARIUS_REFRESH_TOKEN_FILE` | yes | The refresh token. Tesserarius rewrites it, so its directory must be writable. |
 | `TESSERARIUS_ACCESS_TOKEN_FILE` | yes | Where to write the access token. Its directory must be writable. |
 

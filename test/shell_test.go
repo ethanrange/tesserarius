@@ -64,6 +64,18 @@ func TestLoadConfigRejects(t *testing.T) {
 			t.Errorf("TESSERARIUS_REFRESH_PERCENT=%q: %v", v, err)
 		}
 	}
+	for _, v := range []string{"", "0", "-1m", "600", "ten minutes", " 10m"} {
+		t.Setenv("TESSERARIUS_ACCESS_TOKEN_LIFETIME", v)
+		if _, err := shell.LoadConfig(); err == nil {
+			t.Errorf("TESSERARIUS_ACCESS_TOKEN_LIFETIME=%q was accepted", v)
+		}
+	}
+	for _, v := range []string{"1ns", "90s", "10m", "1h30m"} {
+		t.Setenv("TESSERARIUS_ACCESS_TOKEN_LIFETIME", v)
+		if _, err := shell.LoadConfig(); err != nil {
+			t.Errorf("TESSERARIUS_ACCESS_TOKEN_LIFETIME=%q: %v", v, err)
+		}
+	}
 }
 
 func TestSecondInstanceIsRefused(t *testing.T) {
