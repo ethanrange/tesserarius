@@ -238,7 +238,6 @@ func Step(s State, e Event, now time.Time) Transition {
 	panic(fmt.Sprintf("Step: event %T cannot happen in phase %T", e, s.phase))
 }
 
-// These change a copy: the caller's State is untouched.
 func (s State) withPhase(p phase) State { s.phase = p; return s }
 
 func (s State) failed(p phase) State {
