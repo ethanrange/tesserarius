@@ -78,7 +78,7 @@ func LoadConfig() (Config, error) {
 	}
 	if v, ok := os.LookupEnv("TESSERARIUS_ACCESS_TOKEN_LIFETIME"); ok {
 		if c.lifetime, err = time.ParseDuration(v); err != nil || c.lifetime <= 0 {
-			return Config{}, errors.New("TESSERARIUS_ACCESS_TOKEN_LIFETIME must be a positive duration, such as 10m")
+			return Config{}, errors.New("TESSERARIUS_ACCESS_TOKEN_LIFETIME must be a positive duration")
 		}
 	}
 	switch method := os.Getenv("TESSERARIUS_CLIENT_AUTH"); {
