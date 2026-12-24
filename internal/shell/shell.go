@@ -1,6 +1,5 @@
 //go:build linux || darwin
 
-// Package shell carries out the core's commands. It is the only code with effects.
 package shell
 
 import (
@@ -23,8 +22,7 @@ import (
 
 const Version = "0.1.0-dev"
 
-// Run carries out the core's commands until it says to stop. ctx cancels only the waits: a
-// refresh, and saving what it returned, always run to the end.
+// ctx cancels only waits, never a refresh or a save.
 func Run(ctx context.Context, log *slog.Logger, client *http.Client, c Config) {
 	log.Info("starting", "version", Version, "token_url", c.tokenURL)
 	s, cmd := core.Start(c.refreshAt)
@@ -52,24 +50,21 @@ func Run(ctx context.Context, log *slog.Logger, client *http.Client, c Config) {
 	}
 }
 
-// NewClient doesn't follow redirects, so tokens and the client secret only go to TOKEN_URL. The
-// timeout is under Docker's 10s stop grace, so a refresh in flight can still be saved.
+// No redirects, so secrets only go to the token URL.
 func NewClient() *http.Client {
 	return &http.Client{
-		Timeout:       8 * time.Second,
+		Timeout:       8 * time.Second, // under Docker's 10s stop grace
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 }
 
-// refresh makes an RFC 6749 refresh_token grant request, without a context: a stop signal doesn't
-// cancel it.
 func refresh(client *http.Client, c Config, token core.RefreshToken) core.Reply {
 	form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {token.Reveal()}}
 	if c.scope != "" {
 		form.Set("scope", c.scope)
 	}
 	if c.resource != "" {
-		form.Set("resource", c.resource) // RFC 8707
+		form.Set("resource", c.resource)
 	}
 	switch a := c.auth.(type) {
 	case publicClient:
@@ -77,7 +72,7 @@ func refresh(client *http.Client, c Config, token core.RefreshToken) core.Reply 
 	case postSecret:
 		form.Set("client_id", a.id)
 		form.Set("client_secret", a.secret.Reveal())
-	case basicSecret: // a header, below
+	case basicSecret:
 	default:
 		panic(fmt.Sprintf("refresh: unknown client auth %T", c.auth))
 	}
@@ -111,7 +106,6 @@ func readRefreshToken(path string) core.Event {
 	return core.TokenRead{Token: core.NewRefreshToken(text)}
 }
 
-// readSecretFile reads a token or secret, without the whitespace an editor may leave around it.
 func readSecretFile(path string) (string, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -124,7 +118,7 @@ func readSecretFile(path string) (string, error) {
 	return text, nil
 }
 
-// save writes the new refresh token, if there is one, and only then the access token.
+// The refresh token goes first: it may be the only copy.
 func save(c Config, cmd core.SaveTokens) core.Event {
 	if cmd.Refresh != nil {
 		if err := writeFileAtomic(c.refreshTokenFile, cmd.Refresh.Reveal()); err != nil {
@@ -137,15 +131,13 @@ func save(c Config, cmd core.SaveTokens) core.Event {
 	return core.Saved{}
 }
 
-// writeFileAtomic replaces path with data, at mode 0600. Readers see the old contents or the new,
-// never part, and the new contents survive a crash once it returns.
 func writeFileAtomic(path, data string) error {
 	dir := filepath.Dir(path)
-	f, err := os.CreateTemp(dir, "."+filepath.Base(path)+".*") // mode 0600
+	f, err := os.CreateTemp(dir, "."+filepath.Base(path)+".*") // creates it at 0600
 	if err != nil {
 		return err
 	}
-	defer os.Remove(f.Name()) // does nothing once renamed
+	defer os.Remove(f.Name()) // a no-op once renamed
 	_, err = f.WriteString(data)
 	if err == nil {
 		err = f.Sync()
@@ -181,8 +173,7 @@ func sleep(ctx context.Context, d time.Duration) core.Event {
 	}
 }
 
-// Lock stops a second tesserarius using the same refresh token: whichever refreshed second would
-// present a used token, and the sign-in would die. It holds until the file is closed.
+// The lock holds until the returned file is closed.
 func Lock(c Config) (*os.File, error) {
 	f, err := os.OpenFile(c.refreshTokenFile+".lock", os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
@@ -195,8 +186,7 @@ func Lock(c Config) (*os.File, error) {
 	return f, nil
 }
 
-// SignIn writes the refresh token read from stdin, so that a running tesserarius picks it up. It
-// takes no lock, and its errors never include the input.
+// No lock: a running tesserarius holds it, and picks up the new token itself.
 func SignIn(c Config, stdin io.Reader) error {
 	b, err := io.ReadAll(io.LimitReader(stdin, 1<<16))
 	if err != nil {

@@ -27,7 +27,6 @@ func newRand(t *testing.T) *rand.Rand {
 	return rand.New(rand.NewPCG(s, s))
 }
 
-// step is one step of a generated run: the command, the event that answered it, and the result.
 type step struct {
 	cmd core.Command
 	ev  core.Event
@@ -37,9 +36,7 @@ type step struct {
 
 var pool = []string{"refresh-a", "refresh-b", "refresh-c"} // so tokens recur, rejected ones too
 
-// generate makes a run by answering each command with an event it can produce. Each run draws its
-// own refresh percentage and bias, so runs cover very different regimes: a provider that mostly
-// fails, a full disk, and so on. Every token is a new value, even when its text recurs.
+// Each run draws its own percentage and bias, so runs cover very different regimes.
 func generate(r *rand.Rand) (int, []step) {
 	percent := 1 + r.IntN(99)
 	refreshAt, err := core.NewRefreshPercent(percent)
@@ -114,7 +111,6 @@ func generate(r *rand.Rand) (int, []step) {
 	return percent, run
 }
 
-// describe shows a command with its tokens, for comparing commands.
 func describe(c core.Command) string {
 	switch c := c.(type) {
 	case core.PostRefresh:
@@ -129,10 +125,9 @@ func describe(c core.Command) string {
 	return fmt.Sprintf("%#v", c) // holds no tokens
 }
 
-// check works out, from a run's history alone, the command the guarantees require after each
-// event, and returns the first step where the core's differs. It reports the cases it sees.
+// check derives, from the history alone, the command each event requires.
 func check(percent int, run []step, reached func(string)) error {
-	var unsaved *core.Granted // nil when nothing is unsaved
+	var unsaved *core.Granted
 	var grantedAt time.Time
 	dead := ""          // the token last rejected since the last save
 	failures := 0       // since the last save
@@ -226,9 +221,7 @@ func TestStep(t *testing.T) {
 			counts[c]++
 		}
 	}
-	// Runs are independent, and each case is reached by over a fifth of them: a mean over 400. So
-	// by a Chernoff bound a case falls under a tenth by chance with probability below
-	// exp(-400*0.5²/2) ≈ 2e-22.
+	// Chernoff: a case reached by over a fifth of runs falls under a tenth with p < 2e-22.
 	for _, c := range []string{"skipped the rejected token", "presented a new token after a rejection",
 		"token file unreadable", "granted a new refresh token", "granted without a new refresh token",
 		"backed off to RetryMax", "saved after a failed save", "refresh due at once after a save",
@@ -241,7 +234,6 @@ func TestStep(t *testing.T) {
 	}
 }
 
-// A secret prints as a placeholder however it is printed or logged, alone or inside a value.
 func TestSecretsAreRedacted(t *testing.T) {
 	r := newRand(t)
 	for range 100 {

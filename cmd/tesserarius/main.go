@@ -1,7 +1,5 @@
 //go:build linux || darwin
 
-// Command tesserarius keeps one OAuth sign-in alive when the provider rotates refresh tokens. See
-// README.md. It builds only for Linux and macOS, because it uses flock(2).
 package main
 
 import (

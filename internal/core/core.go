@@ -1,15 +1,4 @@
-// Package core decides everything tesserarius does. It is a pure state machine: Step takes the
-// state, an event and the time, and returns the next state, lines to log, and one command for the
-// shell to run. It does no IO and reads no clock.
-//
-// Given truthful events, it guarantees:
-//   - It never refreshes while tokens are unsaved, so a new refresh token is never dropped; the
-//     save is retried instead.
-//   - Each save carries the new refresh token with the access token; the shell writes it first.
-//   - A rejected refresh token isn't presented again until new tokens are saved or another token
-//     is rejected. Meanwhile the file is reread every Recheck, for a new sign-in.
-//   - Failures back off from RetryMin to RetryMax. After a save, the next refresh is due at the
-//     refresh percentage (80% by default) of the access token's lifetime, counted from the grant.
+// Package core is a pure state machine: no IO, no clock.
 package core
 
 import (
@@ -21,11 +10,10 @@ import (
 const (
 	RetryMin        = 5 * time.Second
 	RetryMax        = 5 * time.Minute
-	Recheck         = 10 * time.Second // how often to look for a new sign-in after a rejection
-	DefaultLifetime = 5 * time.Minute  // when the provider doesn't say how long access tokens last
+	Recheck         = 10 * time.Second // after a rejection, to look for a new sign-in
+	DefaultLifetime = 5 * time.Minute  // when expires_in is missing or unusable
 )
 
-// RefreshPercent is when to refresh, as a percentage of the access token's lifetime: 1 to 99.
 type RefreshPercent struct{ p int }
 
 func NewRefreshPercent(p int) (RefreshPercent, error) {
@@ -35,21 +23,19 @@ func NewRefreshPercent(p int) (RefreshPercent, error) {
 	return RefreshPercent{p}, nil
 }
 
-// of is p% of d, rounded down. It is d*p/100, split so that it can't overflow for any Duration.
+// d*p/100, split so that it can't overflow.
 func (r RefreshPercent) of(d time.Duration) time.Duration {
 	p := time.Duration(r.p)
 	return d/100*p + d%100*p/100
 }
 
-// State is what the core remembers between steps.
 type State struct {
 	refreshAt    RefreshPercent
 	phase        phase
 	retry        time.Duration // the wait after the next failure
-	lastRejected *RefreshToken // nil, or the token last rejected, until new tokens are saved
+	lastRejected *RefreshToken // cleared when new tokens are saved
 }
 
-// phase is which command's result the core is waiting for.
 type phase interface{ isPhase() }
 
 type (
@@ -68,13 +54,11 @@ func (waitingToRead) isPhase() {}
 func (waitingToSave) isPhase() {}
 func (stopped) isPhase()       {}
 
-// unsaved is a grant until it is saved. Its refresh token may be the only copy.
 type unsaved struct {
 	Granted
 	refreshAt time.Time
 }
 
-// Event is what happened when the shell ran a command.
 type Event interface{ isEvent() }
 
 type (
@@ -86,7 +70,7 @@ type (
 	StopRequested   struct{}                     // answers Wait, cut short by a stop signal
 )
 
-// Reply answers PostRefresh. See ParseReply.
+// Reply answers PostRefresh.
 type Reply interface {
 	Event
 	isReply()
@@ -96,10 +80,10 @@ type (
 	Granted struct {
 		Access   AccessToken
 		Refresh  *RefreshToken // nil if the provider kept the old one
-		Lifetime time.Duration // always positive
+		Lifetime time.Duration
 	}
-	Rejected      struct{ Code, Description string } // the provider refused the refresh token
-	RefreshFailed struct{ Reason string }            // anything else; worth retrying
+	Rejected      struct{ Code, Description string }
+	RefreshFailed struct{ Reason string }
 )
 
 func (TokenRead) isEvent()       {}
@@ -115,14 +99,13 @@ func (Granted) isReply()         {}
 func (Rejected) isReply()        {}
 func (RefreshFailed) isReply()   {}
 
-// Command is an effect for the shell to run.
 type Command interface{ isCommand() }
 
 type (
 	ReadRefreshToken struct{}
 	PostRefresh      struct{ Token RefreshToken }
-	SaveTokens       struct { // the refresh token, if any, first
-		Refresh *RefreshToken // nil if there is no new one
+	SaveTokens       struct {
+		Refresh *RefreshToken
 		Access  AccessToken
 	}
 	Wait struct{ Duration time.Duration }
@@ -141,19 +124,17 @@ type LogLine struct {
 	Attrs []slog.Attr
 }
 
-// Transition is the result of a step.
 type Transition struct {
 	Next State
 	Log  []LogLine
 	Do   Command
 }
 
-// Start reads the token and refreshes at once. Each later refresh is due at refreshAt.
 func Start(refreshAt RefreshPercent) (State, Command) {
 	return State{refreshAt: refreshAt, phase: reading{}, retry: RetryMin}, ReadRefreshToken{}
 }
 
-// Step is the whole of tesserarius's logic. now is when e happened.
+// now is when e happened.
 func Step(s State, e Event, now time.Time) Transition {
 	assert(s.retry >= RetryMin && s.retry <= RetryMax, "retry out of range")
 	assert(s.refreshAt.p >= 1 && s.refreshAt.p <= 99, "refresh percentage out of range")
@@ -162,7 +143,7 @@ func Step(s State, e Event, now time.Time) Transition {
 		switch e := e.(type) {
 		case TokenRead:
 			if s.lastRejected != nil && s.lastRejected.Reveal() == e.Token.Reveal() {
-				return Transition{Next: s.in(waitingToRead{}), Do: Wait{Recheck}} // wait for a new sign-in
+				return Transition{Next: s.in(waitingToRead{}), Do: Wait{Recheck}}
 			}
 			return Transition{Next: s.in(refreshing{e.Token}), Do: PostRefresh{e.Token}}
 		case TokenUnreadable:
@@ -189,7 +170,7 @@ func Step(s State, e Event, now time.Time) Transition {
 	case saving:
 		switch e := e.(type) {
 		case Saved:
-			untilRefresh := max(p.tokens.refreshAt.Sub(now), 0) // zero if saving took that long
+			untilRefresh := max(p.tokens.refreshAt.Sub(now), 0)
 			return Transition{
 				Next: State{refreshAt: s.refreshAt, phase: waitingToRead{}, retry: RetryMin},
 				Log: logs(slog.LevelInfo, "refreshed", slog.Duration("access_token_lifetime", p.tokens.Lifetime),
@@ -197,7 +178,7 @@ func Step(s State, e Event, now time.Time) Transition {
 				Do: Wait{untilRefresh},
 			}
 		case SaveFailed:
-			// Keep the tokens and retry the save: refreshing instead would lose the new refresh token.
+			// Retry the save: refreshing again would lose the new refresh token.
 			return Transition{Next: s.failed(waitingToSave{p.tokens}), Do: Wait{s.retry},
 				Log: logs(slog.LevelError, "can't save the new tokens; retrying", slog.String("err", e.Reason), slog.Duration("in", s.retry))}
 		}
@@ -220,8 +201,7 @@ func Step(s State, e Event, now time.Time) Transition {
 	default:
 		panic(fmt.Sprintf("Step: unknown phase %T", s.phase))
 	}
-	// The shell answers each command only with the events listed beside it. Print only the types:
-	// the values may hold tokens.
+	// Only the types: the values may hold tokens.
 	panic(fmt.Sprintf("Step: event %T can't happen in phase %T", e, s.phase))
 }
 
@@ -229,7 +209,6 @@ func (s State) in(p phase) State {
 	return State{refreshAt: s.refreshAt, phase: p, retry: s.retry, lastRejected: s.lastRejected}
 }
 
-// failed doubles the next failure's wait.
 func (s State) failed(p phase) State {
 	return State{refreshAt: s.refreshAt, phase: p, retry: min(s.retry*2, RetryMax), lastRejected: s.lastRejected}
 }

@@ -12,26 +12,24 @@ import (
 	"github.com/ethanrange/tesserarius/internal/core"
 )
 
-// Config is parsed once from the environment (see README.md), and is valid by construction.
 type Config struct {
-	tokenURL         string // an absolute https URL
+	tokenURL         string
 	auth             clientAuth
-	scope, resource  string // sent with each refresh, unless empty
+	scope, resource  string
 	refreshAt        core.RefreshPercent
 	refreshTokenFile string
 	accessTokenFile  string
 }
 
-// clientAuth is how tesserarius identifies itself. Basic without a secret can't be represented.
 type clientAuth interface{ isClientAuth() }
 
 type (
-	publicClient struct{ id string } // client_id in the form
-	postSecret   struct {            // client_id and client_secret in the form
+	publicClient struct{ id string }
+	postSecret   struct {
 		id     string
 		secret core.ClientSecret
 	}
-	basicSecret struct { // HTTP Basic (RFC 6749 2.3.1)
+	basicSecret struct {
 		id     string
 		secret core.ClientSecret
 	}
@@ -56,7 +54,7 @@ func LoadConfig() (Config, error) {
 	if id == "" || c.refreshTokenFile == "" || c.accessTokenFile == "" {
 		return Config{}, errors.New("TESSERARIUS_CLIENT_ID, TESSERARIUS_REFRESH_TOKEN_FILE and TESSERARIUS_ACCESS_TOKEN_FILE are required")
 	}
-	var secret *core.ClientSecret // nil for a public client
+	var secret *core.ClientSecret
 	if path := os.Getenv("TESSERARIUS_CLIENT_SECRET_FILE"); path != "" {
 		text, err := readSecretFile(path)
 		if err != nil {

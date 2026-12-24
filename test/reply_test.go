@@ -21,7 +21,6 @@ func randomText(r *rand.Rand, prefix string) string {
 	return string(b)
 }
 
-// describeReply shows a reply with its tokens; every failure looks alike.
 func describeReply(r core.Reply) string {
 	switch r := r.(type) {
 	case core.Granted:
@@ -47,7 +46,6 @@ var expiresIns = []struct {
 	{`"soon"`, core.DefaultLifetime}, {`true`, core.DefaultLifetime}, {`{}`, core.DefaultLifetime}, {`null`, core.DefaultLifetime},
 }
 
-// Replies built from parts, checked against what the parts say parseReply should make of them.
 func TestParseReply(t *testing.T) {
 	r := newRand(t)
 	const n = 20000
@@ -108,7 +106,6 @@ func TestParseReply(t *testing.T) {
 	}
 }
 
-// FuzzParseReply: parseReply never panics, and what it returns fits the status.
 func FuzzParseReply(f *testing.F) {
 	f.Add(200, []byte(`{"access_token":"at1","refresh_token":"rt2","expires_in":"soon"}`))
 	f.Add(400, []byte(`{"error":"invalid_grant","error_description":"used"}`))

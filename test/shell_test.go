@@ -20,7 +20,6 @@ import (
 	"github.com/ethanrange/tesserarius/internal/shell"
 )
 
-// loadConfig configures tesserarius with basic client auth, and files in a new directory.
 func loadConfig(t *testing.T, tokenURL string) (shell.Config, string) {
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "client_secret"), []byte("s3cret\n"), 0o600)
@@ -80,9 +79,6 @@ func TestSecondInstanceIsRefused(t *testing.T) {
 	}
 }
 
-// Run against a TLS endpoint: it rotates rt1 to rt2, writes the files at 0600, then gets a
-// redirect for rt2, which it doesn't follow. It stops promptly during the retry wait, and logs no
-// tokens or secret.
 func TestRun(t *testing.T) {
 	var mu sync.Mutex
 	var seen []string
@@ -143,7 +139,6 @@ func TestRun(t *testing.T) {
 	}
 }
 
-// lockedBuffer is a log destination that can be read while Run writes to it.
 type lockedBuffer struct {
 	mu sync.Mutex
 	b  bytes.Buffer
@@ -156,8 +151,6 @@ func (l *lockedBuffer) Write(p []byte) (int, error) {
 }
 func (l *lockedBuffer) String() string { l.mu.Lock(); defer l.mu.Unlock(); return l.b.String() }
 
-// sign-in writes what it reads at 0600, without one trailing newline, and refuses empty input or
-// whitespace inside it, leaving the file alone and the token out of the error.
 func TestSignIn(t *testing.T) {
 	r := newRand(t)
 	c, dir := loadConfig(t, "https://auth.example.com/token")

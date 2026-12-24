@@ -9,16 +9,13 @@ import (
 	"time"
 )
 
-// secret is text that prints as [redacted] under every fmt verb and in slog. The text is behind a
-// pointer, never written through, because fmt prints a struct's fields without calling their
-// methods: it then shows an address rather than the text.
+// A pointer, because fmt prints struct fields without calling their methods.
 type secret struct{ text *string }
 
 const Redacted = "[redacted]"
 
 func newSecret(text string) secret { return secret{&text} }
 
-// Reveal returns the text, only for sending it to the provider or writing it to a file.
 func (s secret) Reveal() string { return *s.text }
 
 func (secret) String() string                { return Redacted }
@@ -26,7 +23,6 @@ func (secret) GoString() string              { return Redacted }
 func (secret) LogValue() slog.Value          { return slog.StringValue(Redacted) }
 func (secret) Format(f fmt.State, verb rune) { fmt.Fprint(f, Redacted) }
 
-// Distinct types, so that one kind of secret can't be passed as another.
 type (
 	RefreshToken struct{ secret }
 	AccessToken  struct{ secret }
@@ -37,18 +33,15 @@ func NewRefreshToken(text string) RefreshToken { return RefreshToken{newSecret(t
 func NewAccessToken(text string) AccessToken   { return AccessToken{newSecret(text)} }
 func NewClientSecret(text string) ClientSecret { return ClientSecret{newSecret(text)} }
 
-// wireReply is the part of an RFC 6749 token response that tesserarius reads.
 type wireReply struct {
 	AccessToken      string          `json:"access_token"`
 	RefreshToken     string          `json:"refresh_token"`
-	ExpiresIn        json.RawMessage `json:"expires_in"` // decoded alone, so a bad one can't fail the reply
+	ExpiresIn        json.RawMessage `json:"expires_in"` // decoded separately, so a bad one can't fail the reply
 	Error            string          `json:"error"`
 	ErrorDescription string          `json:"error_description"`
 }
 
-// ParseReply turns the token endpoint's status and body into what happened. An OAuth error on a
-// 4xx other than 429 is the provider refusing the refresh token: retrying won't help, and against
-// providers that detect reuse it could revoke the whole sign-in.
+// An OAuth error on a 4xx other than 429 is final: retrying can get the whole sign-in revoked.
 func ParseReply(status int, body []byte) Reply {
 	var w wireReply
 	jsonErr := json.Unmarshal(body, &w)
@@ -71,11 +64,9 @@ func ParseReply(status int, body []byte) Reply {
 	return g
 }
 
-// parseLifetime reads expires_in: seconds, as a JSON number or a string holding one. Anything else,
-// or a value that isn't a positive time.Duration, means DefaultLifetime. The tokens are good either
-// way, and failing the reply would drop an already-rotated refresh token.
+// Never fails: failing the reply would drop an already-rotated refresh token.
 func parseLifetime(expiresIn json.RawMessage) time.Duration {
-	var n json.Number // accepts a number, or a string holding a valid one
+	var n json.Number // a number, or a string holding one
 	if json.Unmarshal(expiresIn, &n) != nil {
 		return DefaultLifetime
 	}
