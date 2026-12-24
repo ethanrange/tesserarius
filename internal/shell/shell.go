@@ -20,7 +20,7 @@ import (
 	"github.com/ethanrange/tesserarius/internal/core"
 )
 
-// ctx cancels only waits, never a refresh or a save.
+// A stop signal (ctx) only interrupts waits - a refresh or save in progress will always finish.
 func Run(ctx context.Context, log *slog.Logger, client *http.Client, c Config) {
 	log.Info("starting", "token_url", c.tokenURL)
 	s, cmd := core.Start(c.refreshAt, c.lifetime)
