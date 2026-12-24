@@ -198,12 +198,9 @@ func Step(s State, e Event, now time.Time) Transition {
 			tokens := unsaved{e, now.Add(s.refreshAt.of(e.Lifetime))}
 			return Transition{Next: s.in(saving{tokens}), Do: tokens.save()}
 		case Rejected:
-			return Transition{
-				Next: State{refreshAt: s.refreshAt, lifetime: s.lifetime, phase: waitingToRead{}, retry: s.retry, lastRejected: &p.token},
+			return Transition{Next: s.rejected(p.token), Do: Wait{Recheck},
 				Log: logs(slog.LevelError, "sign in again: the provider rejected the refresh token",
-					slog.String("error", e.Code), slog.String("description", e.Description)),
-				Do: Wait{Recheck},
-			}
+					slog.String("error", e.Code), slog.String("description", e.Description))}
 		case RefreshFailed:
 			return Transition{Next: s.failed(waitingToRead{}), Do: Wait{s.retry},
 				Log: logs(slog.LevelWarn, "refresh failed; retrying", slog.String("err", e.Reason), slog.Duration("in", s.retry))}
@@ -212,12 +209,9 @@ func Step(s State, e Event, now time.Time) Transition {
 		switch e := e.(type) {
 		case Saved:
 			untilRefresh := max(p.tokens.refreshAt.Sub(now), 0)
-			return Transition{
-				Next: State{refreshAt: s.refreshAt, lifetime: s.lifetime, phase: waitingToRead{}, retry: RetryMin},
+			return Transition{Next: s.saved(), Do: Wait{untilRefresh},
 				Log: logs(slog.LevelInfo, "refreshed", slog.Duration("access_token_lifetime", p.tokens.Lifetime),
-					slog.Duration("next_refresh_in", untilRefresh.Round(time.Second))),
-				Do: Wait{untilRefresh},
-			}
+					slog.Duration("next_refresh_in", untilRefresh.Round(time.Second)))}
 		case SaveFailed:
 			// Retry the save: refreshing again would lose the new refresh token.
 			return Transition{Next: s.failed(waitingToSave{p.tokens}), Do: Wait{s.retry},
@@ -246,12 +240,22 @@ func Step(s State, e Event, now time.Time) Transition {
 	panic(fmt.Sprintf("Step: event %T cannot happen in phase %T", e, s.phase))
 }
 
-func (s State) in(p phase) State {
-	return State{refreshAt: s.refreshAt, lifetime: s.lifetime, phase: p, retry: s.retry, lastRejected: s.lastRejected}
-}
+// These change a copy: the caller's State is untouched.
+func (s State) in(p phase) State { s.phase = p; return s }
 
 func (s State) failed(p phase) State {
-	return State{refreshAt: s.refreshAt, lifetime: s.lifetime, phase: p, retry: min(s.retry*2, RetryMax), lastRejected: s.lastRejected}
+	s.phase, s.retry = p, min(s.retry*2, RetryMax)
+	return s
+}
+
+func (s State) rejected(t RefreshToken) State {
+	s.phase, s.lastRejected = waitingToRead{}, &t
+	return s
+}
+
+func (s State) saved() State {
+	s.phase, s.retry, s.lastRejected = waitingToRead{}, RetryMin, nil
+	return s
 }
 
 func (u unsaved) save() Command { return SaveTokens{Refresh: u.Refresh, Access: u.Access} }
