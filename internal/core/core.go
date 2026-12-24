@@ -13,23 +13,25 @@ const (
 	DefaultLifetime = 5 * time.Minute  // when expires_in is missing or unusable
 )
 
-type RefreshPercent struct{ p int }
+type RefreshFraction struct{ f float64 }
 
-func NewRefreshPercent(p int) (RefreshPercent, error) {
-	if p < 1 || p > 99 {
-		return RefreshPercent{}, fmt.Errorf("the refresh percentage must be from 1 to 99, not %d", p)
+func NewRefreshFraction(f float64) (RefreshFraction, error) {
+	if !(f > 0 && f <= 1) {
+		return RefreshFraction{}, fmt.Errorf("the refresh fraction must be above 0 and at most 1, not %v", f)
 	}
-	return RefreshPercent{p}, nil
+	return RefreshFraction{f}, nil
 }
 
-// d*p/100, split so that it can't overflow.
-func (r RefreshPercent) of(d time.Duration) time.Duration {
-	p := time.Duration(r.p)
-	return d/100*p + d%100*p/100
+// At most d: float64(d) can round up, even to 2^63, which a Duration can't hold.
+func (r RefreshFraction) of(d time.Duration) time.Duration {
+	if x := float64(d) * r.f; x < float64(d) {
+		return time.Duration(x)
+	}
+	return d
 }
 
 type State struct {
-	refreshAt    RefreshPercent
+	refreshAt    RefreshFraction
 	lifetime     time.Duration // overrides expires_in, unless zero
 	phase        phase
 	retry        time.Duration // the wait after the next failure
@@ -130,14 +132,14 @@ type Transition struct {
 	Do   Command
 }
 
-func Start(refreshAt RefreshPercent, lifetime time.Duration) (State, Command) {
+func Start(refreshAt RefreshFraction, lifetime time.Duration) (State, Command) {
 	return State{refreshAt: refreshAt, lifetime: lifetime, phase: reading{}, retry: RetryMin}, ReadRefreshToken{}
 }
 
 // now is when e happened.
 func Step(s State, e Event, now time.Time) Transition {
 	assert(s.retry >= RetryMin && s.retry <= RetryMax, "retry out of range")
-	assert(s.refreshAt.p >= 1 && s.refreshAt.p <= 99, "refresh percentage out of range")
+	assert(s.refreshAt.f > 0 && s.refreshAt.f <= 1, "refresh fraction out of range")
 	assert(s.lifetime >= 0, "negative lifetime")
 	switch p := s.phase.(type) {
 	case reading:

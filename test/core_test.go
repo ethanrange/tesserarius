@@ -36,10 +36,16 @@ type step struct {
 
 var pool = []string{"refresh-a", "refresh-b", "refresh-c"} // so tokens recur, rejected ones too
 
-// Each run draws its own percentage and bias, so runs cover very different regimes.
-func generate(r *rand.Rand) (int, time.Duration, []step) {
-	percent := 1 + r.IntN(99)
-	refreshAt, err := core.NewRefreshPercent(percent)
+// Each run draws its own fraction and bias, so runs cover very different regimes.
+func generate(r *rand.Rand) (float64, time.Duration, []step) {
+	fraction := 1 - r.Float64() // in (0, 1]
+	switch r.IntN(4) {
+	case 0:
+		fraction = 1
+	case 1:
+		fraction = math.Pow(10, -2-4*r.Float64())
+	}
+	refreshAt, err := core.NewRefreshFraction(fraction)
 	if err != nil {
 		panic(err)
 	}
@@ -57,7 +63,8 @@ func generate(r *rand.Rand) (int, time.Duration, []step) {
 	}
 	someLifetime := func() time.Duration {
 		lifetimes := []time.Duration{1 + upTo(10*time.Second), core.DefaultLifetime, time.Hour, 1 + upTo(24*time.Hour),
-			1 + upTo(time.Duration(math.MaxInt64/int64(time.Second))*time.Second)} // as long as expires_in allows
+			1 + upTo(time.Duration(math.MaxInt64/int64(time.Second))*time.Second), // as long as expires_in allows
+			math.MaxInt64 - upTo(time.Microsecond)}                                // as long as the override allows
 		return lifetimes[r.IntN(len(lifetimes))]
 	}
 	var lifetime time.Duration // zero: use the provider's
@@ -108,14 +115,14 @@ func generate(r *rand.Rand) (int, time.Duration, []step) {
 				e, took = core.StopRequested{}, upTo(c.Duration)
 			}
 		case core.Stop:
-			return percent, lifetime, run
+			return fraction, lifetime, run
 		}
 		now = now.Add(took)
 		t := core.Step(s, e, now)
 		run = append(run, step{cmd, e, now, t})
 		s, cmd = t.Next, t.Do
 	}
-	return percent, lifetime, run
+	return fraction, lifetime, run
 }
 
 func describe(c core.Command) string {
@@ -133,7 +140,7 @@ func describe(c core.Command) string {
 }
 
 // check derives, from the history alone, the command each event requires.
-func check(percent int, lifetime time.Duration, run []step, reached func(string)) error {
+func check(fraction float64, lifetime time.Duration, run []step, reached func(string)) error {
 	var unsaved *core.Granted
 	var grantedAt time.Time
 	dead := ""          // the token last rejected since the last save
@@ -170,16 +177,22 @@ func check(percent int, lifetime time.Duration, run []step, reached func(string)
 			if want == core.Command(core.Wait{Duration: core.RetryMax}) {
 				reached("backed off to RetryMax")
 			}
-		case core.Saved: // refresh at the percentage of the lifetime, counted from the grant
+		case core.Saved: // refresh at the fraction of the lifetime, counted from the grant
 			g := unsaved
 			if lifetime > 0 {
 				g = &core.Granted{Lifetime: lifetime}
 				reached("lifetime set in the config")
 			}
-			product := new(big.Int).Mul(big.NewInt(int64(g.Lifetime)), big.NewInt(int64(percent)))
-			want = core.Wait{Duration: max(grantedAt.Add(time.Duration(product.Quo(product, big.NewInt(100)).Int64())).Sub(st.at), 0)}
-			if g.Lifetime > math.MaxInt64/99 {
-				reached("saved a lifetime too long for lifetime*percent to fit")
+			w, ok := st.out.Do.(core.Wait)
+			if !ok {
+				return fmt.Errorf("step %d: after a save the core does %s, want a wait", i, describe(st.out.Do))
+			}
+			if err := checkRefreshDue(g.Lifetime, fraction, st.at.Sub(grantedAt), w.Duration); err != nil {
+				return fmt.Errorf("step %d: %v", i, err)
+			}
+			want = w
+			if g.Lifetime > math.MaxInt64-time.Microsecond {
+				reached("saved a lifetime near the Duration limit")
 			}
 			if saveFailed {
 				reached("saved after a failed save")
@@ -213,19 +226,38 @@ func check(percent int, lifetime time.Duration, run []step, reached func(string)
 	return nil
 }
 
+// checkRefreshDue checks a post-save wait: the refresh is due at lifetime*fraction after the grant,
+// within float64 rounding, and never after the lifetime ends.
+func checkRefreshDue(lifetime time.Duration, fraction float64, elapsed, wait time.Duration) error {
+	exact, _ := new(big.Float).SetPrec(200).Mul(new(big.Float).SetInt64(int64(lifetime)), big.NewFloat(fraction)).Float64()
+	tolerance := exact*0x1p-50 + 1
+	if wait > 0 {
+		if due := wait + elapsed; due > lifetime || math.Abs(float64(due)-exact) > tolerance {
+			return fmt.Errorf("the refresh is due %v after the grant, want %v of %v", due, fraction, lifetime)
+		}
+	} else if float64(elapsed) < exact-tolerance {
+		return fmt.Errorf("it refreshes at once %v after the grant, but %v of %v isn't over", elapsed, fraction, lifetime)
+	}
+	return nil
+}
+
 func TestStep(t *testing.T) {
 	r := newRand(t)
 	const runs = 2000
 	counts := map[string]int{}
 	for i := range runs {
 		reached := map[string]bool{}
-		percent, lifetime, run := generate(r)
-		if percent <= 33 {
-			reached["refresh percentage 33 or under"] = true
-		} else if percent >= 67 {
-			reached["refresh percentage 67 or over"] = true
+		fraction, lifetime, run := generate(r)
+		switch {
+		case fraction == 1:
+			reached["fraction exactly 1"] = true
+		case fraction <= 0.01:
+			reached["fraction 0.01 or under"] = true
 		}
-		if err := check(percent, lifetime, run, func(c string) { reached[c] = true }); err != nil {
+		if fraction <= 0.33 {
+			reached["fraction 0.33 or under"] = true
+		}
+		if err := check(fraction, lifetime, run, func(c string) { reached[c] = true }); err != nil {
 			t.Fatalf("run %d: %v", i, err)
 		}
 		for c := range reached {
@@ -236,7 +268,7 @@ func TestStep(t *testing.T) {
 	for _, c := range []string{"skipped the rejected token", "presented a new token after a rejection",
 		"token file unreadable", "granted a new refresh token", "granted without a new refresh token",
 		"backed off to RetryMax", "saved after a failed save", "refresh due at once after a save",
-		"refresh percentage 33 or under", "refresh percentage 67 or over", "saved a lifetime too long for lifetime*percent to fit",
+		"fraction exactly 1", "fraction 0.01 or under", "fraction 0.33 or under", "saved a lifetime near the Duration limit",
 		"stopped with tokens unsaved", "stopped with nothing unsaved", "lifetime set in the config"} {
 		t.Logf("%-42s %4.1f%%", c, 100*float64(counts[c])/runs)
 		if counts[c] < runs/10 {
@@ -250,8 +282,8 @@ func TestSecretsAreRedacted(t *testing.T) {
 	for range 100 {
 		text := randomText(r, "")
 		rt, at := core.NewRefreshToken(text), core.NewAccessToken(text)
-		eighty, _ := core.NewRefreshPercent(80)
-		s, _ := core.Start(eighty, 0)
+		f, _ := core.NewRefreshFraction(0.8)
+		s, _ := core.Start(f, 0)
 		refreshing := core.Step(s, core.TokenRead{Token: rt}, time.Unix(0, 0))
 		saving := core.Step(refreshing.Next, core.Granted{Access: at, Refresh: &rt, Lifetime: time.Hour}, time.Unix(0, 0))
 		var out bytes.Buffer

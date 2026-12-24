@@ -17,7 +17,7 @@ type Config struct {
 	tokenURL         string
 	auth             clientAuth
 	scope, resource  string
-	refreshAt        core.RefreshPercent
+	refreshAt        core.RefreshFraction
 	lifetime         time.Duration
 	refreshTokenFile string
 	accessTokenFile  string
@@ -65,16 +65,16 @@ func LoadConfig() (Config, error) {
 		s := core.NewClientSecret(text)
 		secret = &s
 	}
-	percent := "80"
-	if v, ok := os.LookupEnv("TESSERARIUS_REFRESH_PERCENT"); ok {
-		percent = v
+	fraction := "0.8"
+	if v, ok := os.LookupEnv("TESSERARIUS_REFRESH_FRACTION"); ok {
+		fraction = v
 	}
-	n, err := strconv.Atoi(percent)
+	f, err := strconv.ParseFloat(fraction, 64)
 	if err == nil {
-		c.refreshAt, err = core.NewRefreshPercent(n)
+		c.refreshAt, err = core.NewRefreshFraction(f)
 	}
 	if err != nil {
-		return Config{}, errors.New("TESSERARIUS_REFRESH_PERCENT must be a whole number from 1 to 99")
+		return Config{}, errors.New("TESSERARIUS_REFRESH_FRACTION must be a number above 0 and at most 1, such as 0.8")
 	}
 	if v, ok := os.LookupEnv("TESSERARIUS_ACCESS_TOKEN_LIFETIME"); ok {
 		if c.lifetime, err = time.ParseDuration(v); err != nil || c.lifetime <= 0 {

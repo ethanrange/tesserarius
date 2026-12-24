@@ -52,16 +52,16 @@ func TestLoadConfigRejects(t *testing.T) {
 			}
 		})
 	}
-	for _, v := range []string{"", "0", "100", "-5", "80.5", "eighty", " 80", "1e2"} {
-		t.Setenv("TESSERARIUS_REFRESH_PERCENT", v)
+	for _, v := range []string{"", "0", "-0.5", "1.0001", "80", "NaN", "Inf", "-Inf", "80%", " 0.8", "0.8 "} {
+		t.Setenv("TESSERARIUS_REFRESH_FRACTION", v)
 		if _, err := shell.LoadConfig(); err == nil {
-			t.Errorf("TESSERARIUS_REFRESH_PERCENT=%q was accepted", v)
+			t.Errorf("TESSERARIUS_REFRESH_FRACTION=%q was accepted", v)
 		}
 	}
-	for _, v := range []string{"1", "50", "80", "99"} {
-		t.Setenv("TESSERARIUS_REFRESH_PERCENT", v)
+	for _, v := range []string{"1", "0.8", "0.5", "1e-3"} {
+		t.Setenv("TESSERARIUS_REFRESH_FRACTION", v)
 		if _, err := shell.LoadConfig(); err != nil {
-			t.Errorf("TESSERARIUS_REFRESH_PERCENT=%q: %v", v, err)
+			t.Errorf("TESSERARIUS_REFRESH_FRACTION=%q: %v", v, err)
 		}
 	}
 	for _, v := range []string{"", "0", "-1m", "600", "ten minutes", " 10m"} {
