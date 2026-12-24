@@ -74,7 +74,7 @@ func LoadConfig() (Config, error) {
 		c.refreshAt, err = core.NewRefreshFraction(f)
 	}
 	if err != nil {
-		return Config{}, errors.New("TESSERARIUS_REFRESH_FRACTION must be a number above 0 and at most 1, such as 0.8")
+		return Config{}, errors.New("TESSERARIUS_REFRESH_FRACTION must be a number above 0 and at most 1 (default: 0.8)")
 	}
 	if v, ok := os.LookupEnv("TESSERARIUS_ACCESS_TOKEN_LIFETIME"); ok {
 		if c.lifetime, err = time.ParseDuration(v); err != nil || c.lifetime <= 0 {
