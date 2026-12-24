@@ -20,9 +20,11 @@ import (
 	"github.com/ethanrange/tesserarius/internal/core"
 )
 
+var version = "dev" // set by the release build
+
 // A stop signal (ctx) only interrupts waits - a refresh or save in progress will always finish.
 func Run(ctx context.Context, log *slog.Logger, client *http.Client, c Config) {
-	log.Info("starting", "token_url", c.tokenURL)
+	log.Info("starting", "version", version, "token_url", c.tokenURL)
 	s, cmd := core.Start(c.refreshAt, c.lifetime)
 	for {
 		var e core.Event
@@ -80,7 +82,7 @@ func refresh(client *http.Client, c Config, token core.RefreshToken) core.Refres
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "tesserarius")
+	req.Header.Set("User-Agent", "tesserarius/"+version)
 	if a, ok := c.auth.(basicSecret); ok {
 		req.SetBasicAuth(url.QueryEscape(a.id), url.QueryEscape(a.secret.Reveal()))
 	}
