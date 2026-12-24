@@ -20,11 +20,9 @@ import (
 	"github.com/ethanrange/tesserarius/internal/core"
 )
 
-const Version = "0.1.0-dev"
-
 // ctx cancels only waits, never a refresh or a save.
 func Run(ctx context.Context, log *slog.Logger, client *http.Client, c Config) {
-	log.Info("starting", "version", Version, "token_url", c.tokenURL)
+	log.Info("starting", "token_url", c.tokenURL)
 	s, cmd := core.Start(c.refreshAt, c.lifetime)
 	for {
 		var e core.Event
@@ -82,7 +80,7 @@ func refresh(client *http.Client, c Config, token core.RefreshToken) core.Refres
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "tesserarius/"+Version)
+	req.Header.Set("User-Agent", "tesserarius")
 	if a, ok := c.auth.(basicSecret); ok {
 		req.SetBasicAuth(url.QueryEscape(a.id), url.QueryEscape(a.secret.Reveal()))
 	}
