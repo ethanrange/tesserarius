@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: gofmt
+        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+      - name: go vet
+        run: go vet ./...
+      - name: go test
+        run: go test -race ./...
+      - name: docker build
+        run: docker build -t tesserarius:ci .
+      - name: sign-in into a new named volume
+        env:
+          BUSYBOX: busybox:1.37.0@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
+        run: |
+          echo rt-ci | docker run --rm -i -v tess-ci:/state \
+            -e TESSERARIUS_TOKEN_URL=https://auth.example.com/token -e TESSERARIUS_CLIENT_ID=ci \
+            -e TESSERARIUS_REFRESH_TOKEN_FILE=/state/refresh_token -e TESSERARIUS_ACCESS_TOKEN_FILE=/out/access_token \
+            tesserarius:ci sign-in
+          got="$(docker run --rm -v tess-ci:/state "$BUSYBOX" sh -c 'stat -c "%u:%g %a" /state /state/refresh_token; cat /state/refresh_token')"
+          test "$got" = "$(printf '65534:65534 700\n65534:65534 600\nrt-ci')" || { echo "$got"; exit 1; }
