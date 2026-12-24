@@ -177,6 +177,7 @@ func Step(s State, e Event, now time.Time) Transition {
 	case reading:
 		switch e := e.(type) {
 		case TokenRead:
+			// Never present a rejected token again; wait for a new sign-in instead.
 			if s.lastRejected != nil && s.lastRejected.Reveal() == e.Token.Reveal() {
 				return Transition{Next: s.in(waitingToRead{}), Do: Wait{Recheck}}
 			}
